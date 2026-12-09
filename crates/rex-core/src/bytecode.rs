@@ -123,6 +123,20 @@ pub enum Value {
 
 // ── Encoder ─────────────────────────────────────────────────────────────
 
+/// A value that evaluates to itself, with no code and no `none` in it:
+/// what JSON can say, plus `nan` and `inf`.
+fn is_plain_data(value: &Value) -> bool {
+    match value {
+        Value::Integer(_) | Value::Decimal { .. } | Value::String(_) => true,
+        Value::Ref(r) => matches!(r.as_str(), "t" | "f" | "n" | "nan" | "inf"),
+        Value::Array(items) | Value::IndexedArray(items) => items.iter().all(is_plain_data),
+        Value::Object(pairs) | Value::IndexedObject(pairs) => pairs
+            .iter()
+            .all(|(k, v)| matches!(k, Value::String(_)) && is_plain_data(v)),
+        _ => false,
+    }
+}
+
 pub fn encode(value: &Value) -> String {
     let mut out = String::new();
     encode_into(value, &mut out);
@@ -854,7 +868,13 @@ impl RevEncoder {
                 }
             });
             let obj_len = self.pos - before;
-            self.schemas.insert(schema, (self.pos, obj_len));
+            // Another object reuses these keys by pointing here, and the
+            // interpreter learns them by evaluating this object. That is only
+            // sound for plain data: an expression could run code, and a value
+            // that turns out `none` drops its key.
+            if pairs.iter().all(|(k, v)| matches!(k, Value::String(_)) && is_plain_data(v)) {
+                self.schemas.insert(schema, (self.pos, obj_len));
+            }
         }
     }
 
