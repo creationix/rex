@@ -47,6 +47,11 @@ impl Formatter {
         self.out.push_str(text);
     }
 
+    /// A space before the next item, unless the line is empty or already ends in one.
+    fn space(&mut self) {
+        if !self.at_line_start && !self.out.ends_with(' ') { self.emit(" "); }
+    }
+
     fn newline(&mut self) {
         self.out.push('\n');
         self.at_line_start = true;
@@ -438,10 +443,18 @@ impl Formatter {
                 continue;
             }
             if kind == SK::BlockComment {
+                self.space();
                 self.emit(c.as_token().unwrap().text());
                 continue;
             }
-            if kind == SK::Comma || kind == SK::Hash { continue; }
+            if kind == SK::Hash { continue; }
+            if kind == SK::Comma {
+                // Arrays keep a comma between items on one line, as inline arrays do;
+                // objects drop commas, as inline objects do.
+                let array = matches!(node.kind(), SK::ArrayExpr | SK::IndexedArrayExpr);
+                if array && !next_has_newline(node, &c) { self.emit(","); }
+                continue;
+            }
             if kind == SK::LBracket || kind == SK::LBrace {
                 let indexed = matches!(node.kind(), SK::IndexedArrayExpr | SK::IndexedObjectExpr);
                 self.emit(c.as_token().unwrap().text());
@@ -458,6 +471,7 @@ impl Formatter {
                 self.emit(c.as_token().unwrap().text());
                 continue;
             }
+            self.space();
             self.child(&c);
         }
     }
@@ -595,6 +609,7 @@ impl Formatter {
                 continue;
             }
             if kind == SK::BlockComment {
+                self.space();
                 self.emit(c.as_token().unwrap().text());
                 continue;
             }
@@ -616,6 +631,7 @@ impl Formatter {
             if let rowan::NodeOrToken::Token(t) = &c {
                 match t.kind() {
                     SK::KwFor | SK::KwWhile | SK::KwIn | SK::KwOf => {
+                        self.space();
                         self.emit(t.text());
                         self.emit(" ");
                         continue;
@@ -627,6 +643,7 @@ impl Formatter {
                     _ => {}
                 }
             }
+            self.space();
             self.child(&c);
         }
     }
@@ -675,9 +692,11 @@ fn next_has_newline_skip(parent: &SyntaxNode, current: &rowan::NodeOrToken<Synta
     false
 }
 
+/// A node is laid out as multiline when its source spans lines. The multiline
+/// layouts keep the source's line breaks and never add one, so a long line is
+/// still one line.
 fn is_multiline(node: &SyntaxNode) -> bool {
-    let text = node.text().to_string();
-    text.contains('\n') || text.len() > 120
+    node.text().contains_char('\n')
 }
 
 /// Check if there are newlines between the last keyword token and the Block child.
@@ -802,6 +821,23 @@ mod tests {
         assert_eq!(format("when x do y end"), "when x do y end\n");
         assert_eq!(format("for v in x do v end"), "for v in x do v end\n");
         assert_eq!(format("while x do y end"), "while x do y end\n");
+    }
+
+    #[test]
+    fn long_lines_keep_their_separators() {
+        let hint = "h".repeat(120);
+        let src = format!("{{ok: false, error: \"e\", hint: \"{hint}\"}}");
+        assert_eq!(format(&src), format!("{{ ok:false error:\"e\" hint:\"{hint}\" }}\n"));
+        let src = format!("[\"{hint}\" + v for v in items]");
+        assert_eq!(format(&src), format!("[ \"{hint}\" + v for v in items ]\n"));
+    }
+
+    #[test]
+    fn multiline_items_sharing_a_line() {
+        assert_eq!(format("x = {\n  a: 1, b: 2\n  c: 3\n}"), "x = {\n  a:1 b:2\n  c:3\n}\n");
+        assert_eq!(format("y = [\n  1, 2\n  3\n]"), "y = [\n  1, 2\n  3\n]\n");
+        assert_eq!(format("y = [\n  1 2\n  3\n]"), "y = [\n  1 2\n  3\n]\n");
+        assert_eq!(format("z = [v + 1\n  for v in y]"), "z = [ v + 1\n  for v in y ]\n");
     }
 
     #[test]
