@@ -19,6 +19,5 @@ while n * n <= max do
   n += 1
 end
 
-// Collect primes with an array comprehension
-// Note: uses `and none or n` pattern for existence-based filtering
-[ composites.(n) and none or n for n in 2 .. max ]
+// Collect primes with an array comprehension: an item that is `none` is left out
+[ unless composites.(n) do n end for n in 2 .. max ]

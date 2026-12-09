@@ -31,15 +31,15 @@ export function handle({ headers, method, db, json }) {
 }
 ```
 
-**Domain file** (`articles.rexd`) — declares host bindings; enables shortcode rewriting at compile time
+**Domain file** (`articles.rexd`) — declares host bindings for type checking; a quoted shortcode such as `"Dl"` makes the compiled call that short
 
 ```rex
-extern method = string
-extern mut status = integer
-extern headers = {*: string}
+extern method: str
+extern mut status: int
+extern headers: {*: str}
 
-extern db.list(prefix: string) -> [{key: string, value: string}]
-extern json.parse(text: string) -> some
+extern "Dl" db.list(prefix: str) -> [{key: str, value: str}]
+extern "Jp" json.parse(text: str) -> some
 ```
 
 **Rex** (`articles.rex`) — readable, storable, evaluates against your domain's bindings
@@ -58,14 +58,14 @@ status = 405
 {ok: false, error: "method_not_allowed"}
 ```
 
-**Compiled REXC bytecode** — a single UTF-8 string (~190 bytes); `db.list` → `dl`, `json.parse` → `jp`
+**Compiled REXC bytecode** — a single UTF-8 string (191 bytes); `db.list` → `Dl`, `json.parse` → `Jp`
 
 ```sh
 rex compile --domain articles.rexd articles.rex
 ```
 
 ```
-{?((headers$d,authorization)no'x{=status$cy+;{1E^f'c,unauthorized}})?((eq%method$3,GET);O{-^t'8,articles>[(dl%8,article:)e$(jp%(e$5,value))]})=status$cG+{2,okf'5,errori,method_not_allowed}}
+(%?((headers$d,authorization)no'y(%=status$cy+;{1E^f'c,unauthorized}))?((eq%method$3,GET);O{-^t'8,articles>[(Dl%8,article:)e$(Jp%(e$5,value))]})=status$cG+{2,okf'5,errori,method_not_allowed})
 ```
 
 Store this string in a database column, embed it in a JSON config field, diff it in git, and evaluate it anywhere Rex runs — no AST, no bytecode files, no separate runtime.
@@ -219,5 +219,5 @@ while n * n <= max do
   end
   n += 1
 end
-[composites.(n) != true and n for n in 2..max]
+[unless composites.(n) do n end for n in 2..max]
 ```

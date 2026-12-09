@@ -7,7 +7,7 @@ unless layout do
 end
 
 /* Pre-highlight all code snippets */
-snippet-1 = "/* This just works. No truthiness bugs. */
+snippet1 = "/* This just works. No truthiness bugs. */
 api-key = headers.authorization
 
 unless api-key do       /* only fires if truly absent */
@@ -15,22 +15,22 @@ unless api-key do       /* only fires if truly absent */
 end
 
 max = query.limit or 100  /* 0 is a valid limit, won't fall through */"
-snippet-2 = "items = [json.parse(a.value) for a in db.list(\"article:\")]
+snippet2 = "items = [json.parse(a.value) for a in db.list(\"article:\")]
 {ok: true, articles: [{slug: a.slug, title: a.title} for a in items]}"
-snippet-3 = "template.render(layout, {title: title, body: html})
+snippet3 = "template.render(layout, {title: title, body: html})
 /*                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
    This object is passed as Lazy(span) to the opcode.
    The opcode can't access the interpreter to resolve
    the variable references inside it. */"
-snippet-4 = "body = body + \"<li><a href=\\"\" + url + \"\\">\" + title + \"</a></li>\""
-snippet-5 = "list = list + html`<li>${name}</li>`
+snippet4 = "body = body + \"<li><a href=\\\"\" + url + \"\\\">\" + title + \"</a></li>\""
+snippet5 = "list = list + html`<li>${name}</li>`
 `<ul>${list}</ul>`"
 
-hl-1 = html.raw(html.highlight(snippet-1))
-hl-2 = html.raw(html.highlight(snippet-2))
-hl-3 = html.raw(html.highlight(snippet-3))
-hl-4 = html.raw(html.highlight(snippet-4))
-hl-5 = html.raw(html.highlight(snippet-5))
+hl1 = html.raw(html.highlight(snippet1))
+hl2 = html.raw(html.highlight(snippet2))
+hl3 = html.raw(html.highlight(snippet3))
+hl4 = html.raw(html.highlight(snippet4))
+hl5 = html.raw(html.highlight(snippet5))
 
 body = html`<h1>Building rex-serve: A Developer Experience Report</h1>
 <p class="source-link"><a href="/">Back to Home</a></p>
@@ -48,7 +48,7 @@ what made things harder than expected.</p>
 <code>null</code>, <code>0</code>, and <code>""</code> are all real values — eliminates an entire
 class of bugs in request handling. Missing headers, absent query params, and optional
 fields all behave correctly without special-casing:</p>
-<pre>${hl-1}</pre>
+<pre>${hl1}</pre>
 <p>In most languages you'd need <code>if api_key is not None</code> or
 <code>?? default</code> operators. In Rex, <code>or</code> means exactly what you want.</p>
 
@@ -68,7 +68,7 @@ that transform request data into a response.</p>
 
 <h3>Comprehensions for data transformation</h3>
 <p>Transforming API data is concise and readable:</p>
-<pre>${hl-2}</pre>
+<pre>${hl2}</pre>
 <p>This replaces what would be <code>map()</code> chains or explicit loops in other languages.</p>
 
 <h3>Gas-bounded execution</h3>
@@ -85,7 +85,7 @@ instead of hanging the server. This is critical for running user-provided code s
 literals as lazy containers — bytecode spans only evaluated on access. When passed
 to opcodes, they arrived as opaque blobs the host couldn't read. The fix required
 adding <code>force_value()</code> to the interpreter at multiple points.</p>
-<pre>${hl-3}</pre>
+<pre>${hl3}</pre>
 <p>The v2 bytecode migration solved this properly: containers are now <strong>eager by
 default</strong>. Laziness is opt-in via an explicit index marker. Object literals in
 handler code evaluate immediately — no workarounds needed. This was the single
@@ -124,10 +124,10 @@ compiler could eliminate if it knew about domain functions.</p>
 
 <h3>String concatenation for HTML (now solved)</h3>
 <p>Before template literals, building HTML meant lots of string concatenation with escaped quotes:</p>
-<pre>${hl-4}</pre>
+<pre>${hl4}</pre>
 <p>Template literals and tagged templates now solve this. The <code>html</code>
 tag auto-escapes interpolated values, preventing XSS while keeping static HTML clean:</p>
-<pre>${hl-5}</pre>
+<pre>${hl5}</pre>
 <p>Untagged backtick templates handle composition of already-safe HTML fragments.
 This page's static-files tour stop demonstrates the pattern.</p>
 
