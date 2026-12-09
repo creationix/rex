@@ -19,7 +19,7 @@ auth-snippet = "unless api-key do
   {ok: false, error: \"unauthorized\"}
 end"
 
-body = html`<h1>Tour: Middleware</h1>
+page = html`<h1>Tour: Middleware</h1>
 <p class="source-link"><a href="/tour/templates">Next: Templates &rarr;</a></p>
 
 <p>Files named <code>_middleware.rex</code> run before every handler in their directory
@@ -63,6 +63,6 @@ This is how auth works:</p>
 
 template.render(layout, {
   title: "Middleware"
-  body: body
+  body: page
   footer: "<a href='/tour/routing'>&larr; Routing</a> &middot; <a href='/tour/templates'>Templates &rarr;</a>"
 })

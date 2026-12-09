@@ -21,7 +21,7 @@ hl-layout = when layout-source do html.raw(html.highlight-html(layout-source)) e
 self-source = fs.read("routes/tour/templates.rex")
 hl-self = when self-source do html.raw(html.highlight(self-source)) end
 
-body = html`<h1>Tour: Templates &amp; Markdown</h1>
+page = html`<h1>Tour: Templates &amp; Markdown</h1>
 <p class="source-link"><a href="/tour/api">Next: API &rarr;</a></p>
 
 <p>Rex handlers can read files, render markdown, and inject content into HTML templates.
@@ -60,6 +60,6 @@ them freely via <code>fs.read()</code>.</p>
 
 template.render(layout, {
   title:"Templates"
-  body:body
+  body: page
   footer:"<a href='/tour/middleware'>&larr; Middleware</a> &middot; <a href='/tour/api'>API &rarr;</a>"
 })

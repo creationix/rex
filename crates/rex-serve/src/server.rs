@@ -379,6 +379,11 @@ fn load_domain_schema(project_root: &std::path::Path) -> Option<rex_core::typech
             if path.extension().is_some_and(|e| e == "rexd") {
                 if let Ok(content) = std::fs::read_to_string(&path) {
                     tracing::info!("type checking with {}", path.display());
+                    // The domain is checked too: a type it can't resolve would make every check against it wrong
+                    for d in rex_core::typecheck::check_rexd(&content) {
+                        let line = span_to_line(&content, d.span.start);
+                        tracing::error!("{}:{}: {}", path.display(), line, d.message);
+                    }
                     rexd_content.push_str(&content);
                     rexd_content.push('\n');
                 }

@@ -18,7 +18,7 @@ api-snippet = "when method == \"GET\" do
   {ok: true, articles: items}
 end"
 
-body = html`<h1>Tour: JSON API</h1>
+page = html`<h1>Tour: JSON API</h1>
 <p class="source-link"><a href="/tour/experience">Next: DX Report &rarr;</a></p>
 
 <p>Rex handlers that return objects or arrays get automatically serialized to JSON
@@ -86,6 +86,6 @@ The database file is created automatically on first run.</p>
 
 template.render(layout, {
   title: "API"
-  body: body
+  body: page
   footer: "<a href='/tour/templates'>&larr; Templates</a> &middot; <a href='/tour/experience'>DX Report &rarr;</a>"
 })

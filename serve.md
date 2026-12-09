@@ -41,7 +41,8 @@ A name that starts with `_` is private. The server never serves it, but handlers
 
 A handler gets the request as variables (`method`, `path`, `headers`, `query`, `cookies`, `body` and `params`) and its result is the response:
 an object or an array is sent as JSON, a string as it is, and `none` as an empty body. `res.status` and `res.headers` set
-the rest. This is `routes/api/articles.rex` from the example app:
+the rest. The request variables are read-only: assigning `body` is an error, not a new local, so a page builds its HTML
+under another name. This is `routes/api/articles.rex` from the example app:
 
 ```rex
 /* Article collection: GET list, POST create */
@@ -115,9 +116,9 @@ can't become markup.
 res.headers.content-type = "text/html"
 article = fs.read("routes/_content/sample-article.md")
 title = query.title or "Notes"
-body = html`<h1>${title}</h1>
+page = html`<h1>${title}</h1>
 <article>${html.raw(markdown.render(article or ""))}</article>`
-template.render(fs.read("routes/_layouts/page.html") or "", {title: title, body: body})
+template.render(fs.read("routes/_layouts/page.html") or "", {title: title, body: page})
 ```
 
 Templates are mustache-style: `{{title}}` is escaped and `{{{body}}}` is not.

@@ -347,20 +347,22 @@ See [rex-types.md](rex-types.md) for full type system documentation.
 ### `type` — named type alias
 
 ```rex
-type Headers = {*: string & [string]}
+type Headers = {*: str & [str]}
 type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
 ```
 
 ### `extern` — host-provided binding
 
 ```rex
-extern req = {method: HttpMethod, path: string, headers: Headers}
-extern res = {mut status: integer, mut headers: {mut *: string}}
-extern json.parse(text: string) -> some
+extern req: {method: HttpMethod, path: str, headers: Headers}
+extern res: {mut status: int, mut headers: {mut *: str}}
+extern json.parse(text: str) -> some
 extern log.info(message: some)
 ```
 
-`mut` controls writability per field. `->` specifies return type. Everything is read-only by default.
+`mut` controls writability per field. `->` specifies return type. Everything is read-only by default:
+writing a read-only extern, by property or by name, is an error. Assigning one by name doesn't make a
+local of the same name, so choose another name for the local.
 
 ---
 

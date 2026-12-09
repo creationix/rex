@@ -6,7 +6,7 @@ unless layout do
   return "layout not found"
 end
 
-body = html`<h1>Live Cursors</h1>
+page = html`<h1>Live Cursors</h1>
 <p>Move your mouse in the area below. Every connected browser sees everyone else's
 cursor in real-time. Open this page in <strong>two side-by-side windows</strong> — the
 active window sends cursor positions, and all other windows render them.
@@ -38,7 +38,7 @@ kv.publish("cursors", json.stringify({x: 100, y: 200, color: "#ff0000"}))</pre>
 /* Show the transform script source */
 ws-source = fs.read("routes/_ws/cursors.rex")
 when ws-source do
-  body = body + html`<h2>Transform Script</h2>
+  page = page + html`<h2>Transform Script</h2>
 <p>This Rex script runs on every cursor message (<code>_ws/cursors.rex</code>).
 Try editing it — changes take effect immediately via hot reload:</p>
 <pre>${html.raw(html.highlight(ws-source))}</pre>`
@@ -120,6 +120,6 @@ cursor-script = `<script>
 
 template.render(layout, {
   title: "Live Cursors"
-  body: body + cursor-script
+  body: page + cursor-script
   footer: "<a href='/tour/experience'>&larr; DX Report</a> &middot; <a href='/'>Home</a>"
 })

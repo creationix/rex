@@ -17,7 +17,7 @@ when method == \"POST\" do
   /* create resource */
 end"
 
-body = html`<h1>Tour: Filesystem Routing</h1>
+page = html`<h1>Tour: Filesystem Routing</h1>
 <p class="source-link"><a href="/tour/middleware">Next: Middleware &rarr;</a></p>
 
 <p>In rex-serve, <strong>the filesystem IS the router</strong>. Each <code>.rex</code> file maps to a URL path
@@ -63,6 +63,6 @@ The value is available as <code>params.param</code> inside the handler.</p>
 
 template.render(layout, {
   title: "Routing"
-  body: body
+  body: page
   footer: "<a href='/tour/static-files'>&larr; Static Files</a> &middot; <a href='/tour/middleware'>Middleware &rarr;</a>"
 })

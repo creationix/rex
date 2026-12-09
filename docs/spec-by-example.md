@@ -1265,11 +1265,11 @@ Rex programs run inside a host that provides extern bindings and functions.
 The examples below use this sample domain:
 
 ```rexd
-extern "H" html(parts: [string], ...values: some) -> string
-extern "Jp" json.parse(text: string) -> some
-extern "Js" json.stringify(value: some) -> string
-extern "Mf" math.floor(n: number) -> integer
-extern "E" env = { name: string version: string }
+extern "H" html(parts: [str], ...values: some) -> str
+extern "Jp" json.parse(text: str) -> some
+extern "Js" json.stringify(value: some) -> str
+extern "Mf" math.floor(n: num) -> int
+extern "E" env: { name: str version: str }
 ```
 
 Convention: host shortcodes use initial caps (`Jp`, `Mf`) to avoid conflicts

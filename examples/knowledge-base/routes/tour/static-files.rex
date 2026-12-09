@@ -10,7 +10,7 @@ end
 self-source = fs.read("routes/tour/static-files.rex")
 highlighted = when self-source do html.raw(html.highlight(self-source)) end
 
-body = html`<h1>Tour: Static Files</h1>
+page = html`<h1>Tour: Static Files</h1>
 <p class="source-link"><a href="/tour/routing">Next: Routing &rarr;</a></p>
 
 <p>Any file in the <code>routes/</code> directory that isn't a <code>.rex</code> file and doesn't
@@ -49,14 +49,14 @@ The <code>html</code> tag auto-escapes all interpolated values, preventing XSS.
 Static HTML passes through unchanged, and quotes don't need escaping.</p>`
 
 /* Show the before/after comparison using highlighted Rex snippets */
-old-way = "body = body + \"<a href=\\\"\" + url + \"\\\">\" + title + \"</a>\""
-new-way = "body = html`<a href=\"${url}\">${title}</a>`"
-body = body + "<p>Instead of string concatenation with escaped quotes:</p>"
-body = body + "<pre>" + html.highlight(old-way) + "</pre>"
-body = body + "<p>You write:</p>"
-body = body + "<pre>" + html.highlight(new-way) + "</pre>"
+old-way = "page = page + \"<a href=\\\"\" + url + \"\\\">\" + title + \"</a>\""
+new-way = "page = html`<a href=\"${url}\">${title}</a>`"
+page = page + "<p>Instead of string concatenation with escaped quotes:</p>"
+page = page + "<pre>" + html.highlight(old-way) + "</pre>"
+page = page + "<p>You write:</p>"
+page = page + "<pre>" + html.highlight(new-way) + "</pre>"
 
-body = body + html`<h2>Private Directories</h2>
+page = page + html`<h2>Private Directories</h2>
 <p>Directories and files starting with <code>_</code> are private — never served to
 browsers, but readable by Rex handlers via <code>fs.read()</code>. This app uses:</p>
 <ul>
@@ -70,6 +70,6 @@ browsers, but readable by Rex handlers via <code>fs.read()</code>. This app uses
 
 template.render(layout, {
   title: "Static Files"
-  body: body
+  body: page
   footer: "<a href='/'>&larr; Home</a> &middot; <a href='/tour/routing'>Routing &rarr;</a>"
 })

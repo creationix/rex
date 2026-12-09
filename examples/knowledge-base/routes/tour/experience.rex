@@ -22,7 +22,7 @@ snippet3 = "template.render(layout, {title: title, body: html})
    This object is passed as Lazy(span) to the opcode.
    The opcode can't access the interpreter to resolve
    the variable references inside it. */"
-snippet4 = "body = body + \"<li><a href=\\\"\" + url + \"\\\">\" + title + \"</a></li>\""
+snippet4 = "page = page + \"<li><a href=\\\"\" + url + \"\\\">\" + title + \"</a></li>\""
 snippet5 = "list = list + html`<li>${name}</li>`
 `<ul>${list}</ul>`"
 
@@ -32,7 +32,7 @@ hl3 = html.raw(html.highlight(snippet3))
 hl4 = html.raw(html.highlight(snippet4))
 hl5 = html.raw(html.highlight(snippet5))
 
-body = html`<h1>Building rex-serve: A Developer Experience Report</h1>
+page = html`<h1>Building rex-serve: A Developer Experience Report</h1>
 <p class="source-link"><a href="/">Back to Home</a></p>
 
 <p>This page documents the experience of building rex-serve — embedding the Rex
@@ -165,6 +165,6 @@ and an interpreter mode that evaluates opcode arguments eagerly by default.</p>`
 
 template.render(layout, {
   title: "DX Report"
-  body: body
+  body: page
   footer: "<a href='/tour/api'>&larr; API</a> &middot; <a href='/'>Home</a>"
 })

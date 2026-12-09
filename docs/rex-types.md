@@ -10,10 +10,10 @@ Rex types are inferred — no annotations required. The type checker reads decla
 
 | Type | Description |
 |------|-------------|
-| `integer` | `42`, `-1`, `0` |
-| `number` | Any numeric — integer or decimal (`3.14`, `1e10`) |
-| `boolean` | `true` or `false` |
-| `string` | `"hello"`, `'world'` |
+| `int` | `42`, `-1`, `0` |
+| `num` | Any numeric — integer or decimal (`3.14`, `1e10`) |
+| `bool` | `true` or `false` |
+| `str` | `"hello"`, `'world'` |
 | `null` | The null value |
 | `none` | Absence — missing keys, failed lookups, deletion results |
 | `"GET"` | Literal string type — only this exact value |
@@ -48,11 +48,11 @@ All three object forms are one internal type with optional wildcard. `{key: T}` 
 - **`unknown`** — `some | none`. Might or might not exist.
 
 ```rex
-extern config = some
+extern config: some
 config.timeout         // some | none
 
 when isNumber(config.timeout) do
-  config.timeout + 1   // valid — narrowed to number
+  config.timeout + 1   // valid — narrowed to num
 end
 ```
 
@@ -61,8 +61,8 @@ end
 A value satisfying multiple interfaces simultaneously. Useful for host proxy values:
 
 ```rex
-type HeaderValue = string & [string]
-extern headers = {*: HeaderValue}
+type HeaderValue = str & [str]
+extern headers: {*: HeaderValue}
 
 headers.host + "/path"       // valid — string operations
 for v in headers.accept do   // valid — array operations
@@ -76,14 +76,14 @@ Unlike unions, intersections don't require narrowing.
 
 | From | To | Why |
 |---|---|---|
-| `integer` | `number` | Subtype |
-| `"GET"` | `string` | Literal string is a string |
+| `int` | `num` | Subtype |
+| `"GET"` | `str` | A literal string is a `str` |
 | any non-`none` | `some` | Any defined value |
 | any type | `unknown` | `some \| none` |
 | `never` | any type | Bottom type |
 | `T` | `T \| U` | Member of union |
 
-Transitive: `integer` assigns to `number`, `number` to `some`, so `integer` to `some`.
+Transitive: `int` assigns to `num`, `num` to `some`, so `int` to `some`.
 
 ---
 
@@ -94,16 +94,16 @@ Two keywords: `type` and `extern`. Valid in `.rex` and `.rexd` files.
 ### `type` — named type alias
 
 ```rex
-type Headers = {*: string & [string]}
+type Headers = {*: str & [str]}
 type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
 ```
 
 ### `extern` — host-provided binding
 
 ```rex
-extern req = {method: HttpMethod, path: string, headers: Headers}
-extern config = unknown
-extern secrets = {*: string}
+extern req: {method: HttpMethod, path: str, headers: Headers}
+extern config: unknown
+extern secrets: {*: str}
 ```
 
 ### `mut` — mutability
@@ -111,28 +111,43 @@ extern secrets = {*: string}
 Everything is read-only by default. `mut` controls writes:
 
 ```rex
-extern res = {
-  mut status: integer           // field is writable
-  mut headers: {mut *: string}  // field + map entries writable
-  body: string                  // read-only
+extern res: {
+  mut status: int            // field is writable
+  mut headers: {mut *: str}  // field + map entries writable
+  body: str                  // read-only
 }
-extern mut status = integer     // binding is reassignable
+extern mut status: int       // binding is reassignable
 ```
 
 | Syntax | Meaning |
 |---|---|
-| `extern name = T` | Read-only binding and fields |
-| `extern mut name = T` | Binding is reassignable |
+| `extern name: T` | Read-only binding and fields |
+| `extern mut name: T` | Binding is reassignable |
 | `mut field: T` | Field is writable |
 | `{mut *: T}` | Map entries are writable |
+
+A write to anything read-only is an error, by property or by name. Assigning a read-only
+extern doesn't make a local variable of the same name: pick another name for the local.
+A value written to something writable must fit its declared type.
+
+```rex
+status = 404           // fine: `extern mut status: int`
+res.status = "ok"      // error: type str is not assignable to int, the type of 'res.status'
+res.body = ""          // error: cannot assign to read-only property 'body' on 'res'
+body = "<h1>Hi</h1>"   // error, if `extern body: str`: cannot assign to 'body': it's a read-only extern
+page = "<h1>Hi</h1>"   // fine: a local
+```
+
+A domain is checked too: a type name that is neither built in (`str`, `int`, `num`, `bool`,
+`some`, `unknown`, `never`) nor declared with `type` is an error.
 
 ### Function signatures
 
 ```rex
-extern json.parse(text: string) -> some
-extern json.stringify(value: some) -> string
+extern json.parse(text: str) -> some
+extern json.stringify(value: some) -> str
 extern log.info(message: some)
-extern res.redirect(url: string, status: integer) -> never
+extern res.redirect(url: str, status: int) -> never
 ```
 
 Return type follows `->`. No `->` means returns `none`.
@@ -147,7 +162,7 @@ A `.rexd` file is a `.rex` file containing only declarations. The type checker s
 
 ```rex
 // Client IP from the socket or X-Forwarded-For header
-extern ip = string
+extern ip: str
 ```
 
 ---
@@ -160,40 +175,40 @@ The type checker walks the program top-to-bottom, inferring a type for every exp
 
 | Expression | Type |
 |---|---|
-| `42` | `integer` |
-| `3.14` | `number` |
-| `"hello"` | `string` |
-| `true` | `boolean` |
+| `42` | `int` |
+| `3.14` | `num` |
+| `"hello"` | `str` |
+| `true` | `bool` |
 | `null` | `null` |
 | `none` | `none` |
-| `[1, 2, 3]` | `[integer]` |
-| `{a: 1, b: "x"}` | `{a: integer, b: string}` |
+| `[1, 2, 3]` | `[int]` |
+| `{a: 1, b: "x"}` | `{a: int, b: str}` |
 
 ### Variables
 
 ```rex
-x = 42                                    // x: integer
-lookup: {*: integer} = {a: 1, b: 2}      // explicit type annotation
+x = 42                                    // x: int
+lookup: {*: int} = {a: 1, b: 2}      // explicit type annotation
 ```
 
 Type annotations use `name: Type = value`. The value must be assignable to the declared type. Without an annotation, the type is inferred from the value.
 
 ### Operators
 
-**Arithmetic** — `+` is strict. `string + number` is a type error. Use template literals for coercion.
+**Arithmetic** — `+` is strict. `str + num` is a type error. Use template literals for coercion.
 
 | Expression | Type |
 |---|---|
-| `integer + integer` | `integer` |
-| `number + number` | `number` |
-| `string + string` | `string` |
-| `number + string` | error |
+| `int + int` | `int` |
+| `num + num` | `num` |
+| `str + str` | `str` |
+| `num + str` | error |
 | `some + T` | error (narrow first) |
 
 **Comparison** — returns `typeof(lhs) | none`:
 
 ```rex
-x > 10       // number | none
+x > 10       // num | none
 x == "GET"   // typeof(x) | none
 ```
 
@@ -217,7 +232,7 @@ Only in template literals. The `+` operator does not coerce.
 
 ```rex
 req.method         // HttpMethod (known field)
-req.headers.host   // string & [string] | none (map lookup)
+req.headers.host   // str & [str] | none (map lookup)
 point.z            // warning: unknown property 'z'. Did you mean 'x'?
 ```
 
@@ -251,7 +266,7 @@ end
 
 ```rex
 when isNumber(value) do
-  value + 1    // value: number
+  value + 1    // value: num
 end
 ```
 
@@ -291,7 +306,7 @@ end
 | Check | Example | Message |
 |---|---|---|
 | Type mismatch | `"hello" - 1` | Cannot subtract from string |
-| Wrong arg type | `json.parse(42)` | Expected string, got integer |
+| Wrong arg type | `json.parse(42)` | expected str for argument 'text' of json.parse, got int |
 | Wrong arg count | `json.parse(a, b)` | Expects 1 argument, got 2 |
 | Assign to read-only | `req.method = "POST"` | Cannot assign to read-only property |
 

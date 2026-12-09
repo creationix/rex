@@ -364,6 +364,47 @@ pub fn parse_rexd(source: &str) -> DomainSchema {
     extract_schema(&root, source)
 }
 
+/// Check a `.rexd` domain itself: parse errors, and every type name that is
+/// neither built in nor declared with `type`. Without this, a misspelt type
+/// silently became an unknown reference that nothing could be assigned to.
+pub fn check_rexd(source: &str) -> Vec<Diagnostic> {
+    const BUILTIN: [&str; 7] = ["str", "int", "num", "bool", "some", "unknown", "never"];
+    let tokens = crate::lexer::lex(source);
+    let (green, parse_errors) = crate::parser::parse(source, &tokens);
+    let root = SyntaxNode::new_root(green);
+    let schema = extract_schema(&root, source);
+    let mut diagnostics: Vec<Diagnostic> = parse_errors.into_iter()
+        .map(|e| Diagnostic { kind: DiagnosticKind::Error, span: e.span, message: e.message })
+        .collect();
+
+    for ty in root.descendants().filter(|n| n.kind() == SyntaxKind::TypeExpr) {
+        for token in ty.descendants_with_tokens().filter_map(|c| c.into_token()) {
+            if token.kind() != SyntaxKind::Ident { continue; }
+            // A key in `{key: T}` or `{mut key: T}` names a field, not a type
+            if let Some(pair) = token.parent().filter(|p| p.kind() == SyntaxKind::TypePair) {
+                let colon = pair.children_with_tokens().find(|c| c.kind() == SyntaxKind::Colon);
+                if colon.is_some_and(|c| token.text_range().start() < c.text_range().start()) { continue; }
+            }
+            let name = token.text();
+            if BUILTIN.contains(&name) || schema.type_aliases.contains_key(name) { continue; }
+            let hint = match name {
+                "string" => " (did you mean `str`?)",
+                "integer" => " (did you mean `int`?)",
+                "number" => " (did you mean `num`?)",
+                "boolean" => " (did you mean `bool`?)",
+                _ => "",
+            };
+            let range = token.text_range();
+            diagnostics.push(Diagnostic {
+                kind: DiagnosticKind::Error,
+                span: range.start().into()..range.end().into(),
+                message: format!("unknown type '{name}'{hint}"),
+            });
+        }
+    }
+    diagnostics
+}
+
 /// Walk a parsed CST and extract type/extern declarations into a schema.
 fn extract_schema(root: &SyntaxNode, _source: &str) -> DomainSchema {
     let mut schema = DomainSchema::default();
@@ -572,16 +613,16 @@ fn extract_function_args(
     for group in groups {
         if group.is_empty() { continue; }
 
-        // Check for rest parameter: ...name: Type
-        let is_rest = group.len() >= 2
-            && as_token_kind(&group[0]) == Some(SyntaxKind::DotDot)
-            && as_token_kind(&group[1]) == Some(SyntaxKind::Dot);
-
-        let param_start = if is_rest { 2 } else { 0 };
-        if param_start >= group.len() { continue; }
+        // Rest parameter: ...name: Type, parsed as a SpreadExpr around `name: Type`
+        if let Some(spread) = as_node(&group[0]).filter(|n| n.kind() == SyntaxKind::SpreadExpr) {
+            if let Some(param) = spread.children().find(|n| n.kind() == SyntaxKind::AssignExpr) {
+                rest = Some(extract_typed_param(&param));
+            }
+            continue;
+        }
 
         // Try to extract name: Type from the group
-        let (name, ty) = if let Some(n) = as_node(&group[param_start]) {
+        let (name, ty) = if let Some(n) = as_node(&group[0]) {
             if n.kind() == SyntaxKind::AssignExpr {
                 // AssignExpr contains: [name, Colon, type-expr, ...]
                 extract_typed_param(n)
@@ -590,7 +631,7 @@ fn extract_function_args(
             }
         } else {
             // Flat tokens — flatten Error nodes and find Colon
-            let flat: Vec<_> = group[param_start..].iter()
+            let flat: Vec<_> = group.iter()
                 .flat_map(|t| {
                     if let Some(n) = as_node(t) {
                         if n.kind() == SyntaxKind::Error {
@@ -612,11 +653,7 @@ fn extract_function_args(
             }
         };
 
-        if is_rest {
-            rest = Some((name, ty));
-        } else {
-            args.push((name, ty));
-        }
+        args.push((name, ty));
     }
 
     (args, rest)
@@ -1639,6 +1676,9 @@ impl<'a> TypeEnv<'a> {
             Some(SyntaxKind::KwDelete) => {
                 // Infer operand and, for static object property delete, update object type.
                 let _ = self.infer_child(&children[1]);
+                if let Some(name) = self.extract_assign_target(&children[1..2]) {
+                    self.check_mutability(&name, Self::span_of(node));
+                }
                 if let rowan::NodeOrToken::Node(nav) = &children[1] {
                     if nav.kind() == SyntaxKind::NavExpr {
                         let nav_children: Vec<_> = non_trivia_children(nav).collect();
@@ -1730,12 +1770,11 @@ impl<'a> TypeEnv<'a> {
         if let Some(name) = self.extract_assign_target(&children[..op_idx]) {
             let op = as_token_kind(&children[op_idx]);
 
-            // Check mutability for property writes
-            if name.contains('.') {
-                self.check_mutability(&name, Self::span_of(node));
-            }
+            // An extern must be declared `mut` to be written, by name or by property;
+            // a write that isn't allowed isn't type-checked as well
+            let writable = self.check_mutability(&name, Self::span_of(node));
 
-            if matches!(op, Some(SyntaxKind::Eq | SyntaxKind::ColonEq)) {
+            if writable && matches!(op, Some(SyntaxKind::Eq | SyntaxKind::ColonEq)) {
                 self.check_declared_write(&name, &rhs_type, Self::span_of(node));
             }
 
@@ -1770,7 +1809,9 @@ impl<'a> TypeEnv<'a> {
                         &rhs_type,
                         &Self::span_of(node),
                     );
-                    self.check_declared_write(&name, &result, Self::span_of(node));
+                    if writable {
+                        self.check_declared_write(&name, &result, Self::span_of(node));
+                    }
                     self.set_var(&name, result.clone());
                     if let Some(range) = self.assign_lhs_ident_span(&children[..op_idx]) {
                         self.span_types.push((range, result.clone()));
@@ -1825,6 +1866,9 @@ impl<'a> TypeEnv<'a> {
 
         // Set the variable to the declared type
         if let Some(name) = self.extract_assign_target(&children[..colon_idx]) {
+            if eq_idx.is_some() {
+                self.check_mutability(&name, Self::span_of(node));
+            }
             self.set_var(&name, declared_type.clone());
             if let Some(range) = self.assign_lhs_ident_span(&children[..colon_idx]) {
                 self.span_types.push((range, declared_type.clone()));
@@ -2210,15 +2254,34 @@ impl<'a> TypeEnv<'a> {
         dp[a.len()][b.len()]
     }
 
-    fn check_mutability(&mut self, dotted_name: &str, span: std::ops::Range<usize>) {
+    /// Whether `dotted_name` may be written; reports an error if not.
+    fn check_mutability(&mut self, dotted_name: &str, span: std::ops::Range<usize>) -> bool {
         let parts: Vec<&str> = dotted_name.splitn(2, '.').collect();
-        if parts.len() < 2 { return; }
         let root = parts[0];
+
+        // A plain name: writing a read-only extern is an error, not a new local
+        if parts.len() < 2 {
+            if let Some(entry) = self.schema.globals.get(root) {
+                if !entry.mutable {
+                    self.error(span, format!(
+                        "cannot assign to '{root}': it's a read-only extern. Use another name for a local, \
+                         or declare it `extern mut {root}` if the host lets it be written"
+                    ));
+                    return false;
+                }
+            } else if self.schema.functions.contains_key(root) {
+                self.error(span, format!(
+                    "cannot assign to '{root}': it's an extern function. Use another name for a local"
+                ));
+                return false;
+            }
+            return true;
+        }
 
         // Check if the root global exists and if writes are allowed
         if let Some(entry) = self.schema.globals.get(root) {
             if entry.mutable {
-                return; // entire binding is mut — all writes allowed
+                return true; // entire binding is mut — all writes allowed
             }
             // Check per-field mutability by looking at the type
             // For now, we check if the field path has a `mut` annotation
@@ -2229,13 +2292,15 @@ impl<'a> TypeEnv<'a> {
                     "cannot assign to read-only property '{}' on '{}'",
                     field_path, root
                 ));
+                return false;
             }
         }
+        true
     }
 
     /// A write to a `mut` extern, or to a field of an extern, must fit the
-    /// type the domain declares for it. A plain name that isn't `mut` is left
-    /// alone: assigning it makes a local variable.
+    /// type the domain declares for it. Whether it may be written at all is
+    /// check_mutability's question.
     fn check_declared_write(&mut self, name: &str, value: &Type, span: std::ops::Range<usize>) {
         let Some(declared) = self.declared_write_type(name) else { return };
         let value = self.resolve_type(value);
@@ -2265,9 +2330,10 @@ impl<'a> TypeEnv<'a> {
             };
             ty = self.resolve_type(&ty);
         }
+        // Also skipped: a type left unresolved, which the domain's check reports
         fn has_intersection(t: &Type) -> bool {
             match t {
-                Type::Intersection(_) => true,
+                Type::Intersection(_) | Type::Ref(_) => true,
                 Type::Union(ts) => ts.iter().any(has_intersection),
                 Type::Array(t) => has_intersection(t),
                 Type::Object { fields, wildcard } => fields.iter().any(|(_, t)| has_intersection(t))
@@ -3418,13 +3484,38 @@ mod tests {
     }
 
     #[test]
+    fn domain_type_names_are_checked() {
+        let messages = |src: &str| check_rexd(src).into_iter().map(|d| d.message).collect::<Vec<_>>();
+        assert!(messages("type Id = str\nextern res: {\n  mut status: int\n  mut *: Id\n}\nextern f(a: [num], ...rest: some) -> bool | none").is_empty());
+        assert_eq!(messages("extern mut status: integer"), ["unknown type 'integer' (did you mean `int`?)"]);
+        assert_eq!(messages("extern x: {a: strng}"), ["unknown type 'strng'"]);
+        assert_eq!(messages("extern f(key: string) -> str"), ["unknown type 'string' (did you mean `str`?)"]);
+    }
+
+    #[test]
+    fn read_only_externs_cannot_be_assigned() {
+        let schema = parse_rexd("extern body: str\nextern mut status: int\nextern res: {\n  mut status: int\n}\nextern log.info(message: some)\nextern print(x: some)");
+        let errors = |src: &str| check_source(src, &schema).into_iter()
+            .filter(|d| d.kind == DiagnosticKind::Error).map(|d| d.message).collect::<Vec<_>>();
+        for bad in ["body = \"x\"", "body += \"x\"", "old = body := \"x\"", "body: str = \"x\"", "print = 1"] {
+            let found = errors(bad);
+            assert_eq!(found.len(), 1, "{bad}: {found:?}");
+            assert!(found[0].starts_with("cannot assign to"), "{bad}: {found:?}");
+        }
+        assert!(errors("delete body").iter().any(|e| e.starts_with("cannot assign to 'body'")));
+        for ok in ["status = 401", "res.status = 404", "page = body", "b = 1\nb = 2"] {
+            assert!(errors(ok).is_empty(), "{ok}: {:?}", errors(ok));
+        }
+    }
+
+    #[test]
     fn writes_to_externs_fit_their_declared_types() {
         let schema = parse_rexd("extern mut status: int\nextern res: {\n  mut status: int\n  mut headers: {mut *: str}\n}\nextern body: str");
         let errors = |src: &str| check_source(src, &schema).into_iter()
             .filter(|d| d.kind == DiagnosticKind::Error).map(|d| d.message).collect::<Vec<_>>();
         assert!(errors("status = 401").is_empty());
         assert!(errors("res.status = 404\nres.headers.x = \"y\"").is_empty());
-        assert!(errors("body = 1").is_empty(), "a plain name that isn't mut makes a local");
+        assert_eq!(errors("body = 1").len(), 1, "a read-only extern can't be assigned");
         assert_eq!(errors("status = \"401\""), ["type str is not assignable to int, the type of 'status'"]);
         assert_eq!(errors("res.status = \"ok\""), ["type str is not assignable to int, the type of 'res.status'"]);
         assert_eq!(errors("res.headers.x = 1"), ["type int is not assignable to str, the type of 'res.headers.x'"]);

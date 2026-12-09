@@ -156,6 +156,8 @@ struct Parser<'s, 'c> {
     pos: usize,
     builder: GreenNodeBuilder<'c>,
     errors: Vec<ParseError>,
+    /// Inside an `extern` declaration, where a parameter list may end in `...name: Type`.
+    in_extern: bool,
 }
 
 impl<'s, 'c> Parser<'s, 'c> {
@@ -170,6 +172,7 @@ impl<'s, 'c> Parser<'s, 'c> {
             pos: 0,
             builder: GreenNodeBuilder::with_cache(cache),
             errors: Vec::new(),
+            in_extern: false,
         }
     }
 
@@ -423,7 +426,12 @@ impl<'s, 'c> Parser<'s, 'c> {
                 SyntaxKind::LParen => {
                     self.start_node_at(cp, SyntaxKind::CallExpr);
                     self.bump(); // (
-                    self.parse_comma_list(SyntaxKind::RParen, Self::parse_expr);
+                    // An extern's parameters may end in a rest parameter, `...name: Type`
+                    if self.in_extern {
+                        self.parse_comma_list(SyntaxKind::RParen, |p: &mut Self| p.parse_maybe_spread(&mut Self::parse_expr));
+                    } else {
+                        self.parse_comma_list(SyntaxKind::RParen, Self::parse_expr);
+                    }
                     self.expect(SyntaxKind::RParen);
                     self.finish_node();
                 }
@@ -565,6 +573,7 @@ impl<'s, 'c> Parser<'s, 'c> {
     fn parse_extern_decl(&mut self) {
         self.start_node(SyntaxKind::ExternDecl);
         self.bump(); // extern
+        self.in_extern = true;
 
         // Optional shortcode: extern "jp" ...
         if self.current() == SyntaxKind::DoubleString || self.current() == SyntaxKind::SingleString {
@@ -596,6 +605,7 @@ impl<'s, 'c> Parser<'s, 'c> {
         }
 
         self.finish_node();
+        self.in_extern = false;
     }
 
     // ── Type expressions ────────────────────────────────────────────
@@ -1040,6 +1050,13 @@ mod tests {
         let (_, errors) = parse_str("type T = {a: 1}");
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!(errors[0].message, "expected a type, found `1`");
+    }
+
+    #[test]
+    fn extern_rest_parameter() {
+        assert_no_errors("extern html(parts: [str], ...values: some) -> str");
+        let (_, errors) = parse_str("f(...xs)");
+        assert_eq!(errors.len(), 1, "spread isn't an argument outside extern: {errors:?}");
     }
 
     #[test]

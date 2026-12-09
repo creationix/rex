@@ -240,7 +240,7 @@ impl LspState {
         let is_rexd = uri.as_str().ends_with(".rexd");
         let (diags, types, fns, aliases) = if is_rexd {
             (
-                Vec::new(),
+                diagnostics::compute_rexd_diagnostics(source),
                 Vec::new(),
                 std::collections::HashMap::new(),
                 std::collections::HashMap::new(),

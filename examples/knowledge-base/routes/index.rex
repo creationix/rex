@@ -8,7 +8,7 @@ end
 self-source = fs.read("routes/index.rex")
 highlighted = when self-source do html.raw(html.highlight(self-source)) end
 
-body = html`<h1>Welcome to rex-serve</h1>
+page = html`<h1>Welcome to rex-serve</h1>
 <p>This is a live, self-documenting demo of <strong>rex-serve</strong> — an HTTP server
 that uses <a href="https://github.com/creationix/rex">Rex</a> scripts as edge functions.
 Every page you see is powered by a <code>.rex</code> file. Walk through the tour below
@@ -84,6 +84,6 @@ via <code>fs.read()</code> but never served directly.</p>
 
 template.render(layout, {
   title: "Home"
-  body: body
+  body: page
   footer: "Powered by Rex &middot; <a href='/health'>Health Check</a>"
 })

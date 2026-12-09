@@ -992,18 +992,20 @@ fn cmd_check(input: PathBuf, domain: Option<PathBuf>) -> io::Result<()> {
     use rex_core::typecheck::{self, DiagnosticKind, DomainSchema};
 
     // Find the .rexd file
-    let schema = match domain {
+    let domain_path = domain.or_else(|| find_rexd(&input));
+    let mut domain_errors = 0;
+    let schema = match &domain_path {
         Some(path) => {
-            let source = std::fs::read_to_string(&path)?;
+            let source = std::fs::read_to_string(path)?;
+            // The domain is checked too: a type it can't resolve would make every check against it wrong
+            for d in typecheck::check_rexd(&source) {
+                let (line, col) = offset_to_line_col(&source, d.span.start);
+                eprintln!("{}:{}:{}: {} {}", path.display(), line, col, red("error:"), d.message);
+                domain_errors += 1;
+            }
             typecheck::parse_rexd(&source)
         }
-        None => match find_rexd(&input) {
-            Some(path) => {
-                let source = std::fs::read_to_string(&path)?;
-                typecheck::parse_rexd(&source)
-            }
-            None => DomainSchema::default(),
-        },
+        None => DomainSchema::default(),
     };
 
     // Collect all .rex files
@@ -1018,7 +1020,7 @@ fn cmd_check(input: PathBuf, domain: Option<PathBuf>) -> io::Result<()> {
         return Ok(());
     }
 
-    let mut total_errors = 0;
+    let mut total_errors = domain_errors;
     let mut total_warnings = 0;
 
     for file in &files {

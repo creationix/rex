@@ -1,6 +1,23 @@
 use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
 use rex_core::typecheck::{self, DiagnosticKind, DomainSchema};
 
+/// Diagnostics for a `.rexd` domain: parse errors and unknown type names.
+pub fn compute_rexd_diagnostics(source: &str) -> Vec<Diagnostic> {
+    typecheck::check_rexd(source)
+        .into_iter()
+        .map(|d| Diagnostic {
+            range: span_to_range(source, d.span.start, d.span.end),
+            severity: Some(match d.kind {
+                DiagnosticKind::Error => DiagnosticSeverity::ERROR,
+                DiagnosticKind::Warning => DiagnosticSeverity::WARNING,
+            }),
+            source: Some("rex".to_string()),
+            message: d.message,
+            ..Default::default()
+        })
+        .collect()
+}
+
 /// Run parse + typecheck and return both LSP diagnostics and a span→type map.
 pub fn compute_diagnostics_with_types(
     source: &str,
