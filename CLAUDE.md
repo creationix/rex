@@ -4,6 +4,8 @@ globs: "*.ts, *.js, *.rs, package.json, Cargo.toml"
 alwaysApply: false
 ---
 
+The site (rx.run) is served by revision (https://revision.studio): see @AGENTS.md before changing what it serves or deploying it.
+
 ## Compiler
 
 The Rex compiler is in Rust under `crates/`. Use `cargo` for building and `rex` CLI for compiling/checking.

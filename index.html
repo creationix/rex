@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rex: programmable JSON</title>
+<meta name="description" content="Rex is a small expression language that is a superset of JSON. It compiles to REXC, one printable string you can store like data and run anywhere Rex runs. RX, its data half, is JSON you can read without parsing.">
+<meta property="og:title" content="Rex: programmable JSON">
+<meta property="og:description" content="Small arms, big bite. A superset of JSON that compiles to one printable string, and a data format you read without parsing.">
+<meta property="og:image" content="/site/mascot.png">
+<style>
+.hero { padding: 4.5rem 0 4rem; background: radial-gradient(60rem 30rem at 15% 0%, var(--glow), transparent 70%); }
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 3.5rem; align-items: center; }
+.hero .title { display: flex; align-items: flex-end; gap: 1rem; margin-bottom: 1.3rem; }
+.hero .title img { width: 7.5rem; flex: none; margin-bottom: -0.4rem; filter: drop-shadow(0 10px 20px rgb(0 0 0 / 0.25)); }
+.hero h1 { font-size: clamp(2.6rem, 5.6vw, 4.2rem); margin: 0; }
+.hero h1 em { font-style: normal; color: var(--accent); }
+.hero .lede { margin-bottom: 1.8rem; max-width: 34rem; }
+.hero .flux { margin-top: 1.6rem; max-width: 34rem; }
+
+.listing { margin: 0; border: 1px solid var(--rule); border-radius: 16px; background: var(--panel); box-shadow: 0 30px 70px -40px rgb(60 30 0 / 0.55); overflow: hidden; }
+.listing header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.65rem 1.15rem; border-bottom: 1px solid var(--rule); font: 500 0.78rem/1.3 var(--sans); color: var(--muted); }
+.listing header b { color: var(--ink-2); font: 600 0.78rem/1 var(--mono); }
+.listing pre { border: 0; border-radius: 0; margin: 0; font-size: 0.8rem; background: none; }
+.listing .part + .part { border-top: 1px solid var(--rule); }
+.listing .part.out { background: var(--inset); }
+.tablist { display: flex; gap: 0.25rem; padding: 0.5rem 0.6rem 0; border-bottom: 1px solid var(--rule); overflow-x: auto; background: var(--inset); }
+.tablist button { font: 600 0.82rem/1 var(--sans); color: var(--muted); background: none; border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; padding: 0.6rem 0.85rem; cursor: pointer; white-space: nowrap; margin-bottom: -1px; }
+.tablist button:hover { color: var(--ink); }
+.tablist button[aria-selected="true"] { color: var(--accent); background: var(--panel); border-color: var(--rule); }
+.listing textarea { display: block; width: 100%; min-height: 11rem; resize: vertical; border: 0; padding: 1.1rem 1.3rem; background: none; color: var(--ink); font: 0.8rem/1.6 var(--mono); tab-size: 2; }
+.listing textarea:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.listing .sizes b { color: var(--accent); font-family: var(--mono); }
+/* The live handler: an editor over its highlighted source (site/editor.js), what the checker says, and requests to run it with */
+.editor { display: grid; }
+.editor > * { grid-area: 1 / 1; margin: 0; }
+.editor pre { overflow: hidden; }
+.editor textarea { border: 0; margin: 0; padding: 1.1rem 1.3rem; background: none; color: transparent; caret-color: var(--ink); font: 0.8rem/1.6 var(--mono); font-variant-ligatures: none; tab-size: 2; white-space: pre; overflow-x: auto; overflow-y: hidden; resize: none; }
+.editor textarea:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.editor textarea::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); color: transparent; }
+.diags { list-style: none; margin: 0; padding: 0.2rem 1.3rem 0.9rem; font: 0.76rem/1.5 var(--mono); }
+.diags .error { color: var(--s-error); }
+.diags .warning { color: var(--s-warning); }
+.requests { display: flex; gap: 0.3rem; flex-wrap: wrap; }
+.requests button { font: 600 0.72rem/1 var(--sans); padding: 0.35rem 0.55rem; border: 1px solid var(--rule-2); border-radius: 999px; background: none; color: var(--ink-2); cursor: pointer; }
+.requests button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.listing .run-note { padding: 0 1.3rem 0.9rem; margin: -0.4rem 0 0; font: 0.76rem/1.5 var(--sans); color: var(--muted); }
+.results { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.15rem 1.2rem; margin: 0; padding: 1.1rem 1.3rem; font: 0.8rem/1.6 var(--mono); }
+.results dt { color: var(--ink); }
+.results dd { margin: 0; color: var(--ink-2); }
+.results dd::before { content: "→ "; color: var(--muted); }
+
+section { padding: 4.5rem 0; }
+section > .wrap > h2 { font-size: clamp(1.9rem, 3.4vw, 2.5rem); margin: 0 0 0.8rem; }
+section > .wrap > .lede { max-width: 42rem; margin-bottom: 2.8rem; }
+.band { background: var(--inset); border-block: 1px solid var(--rule); }
+
+.principles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3rem 3.5rem; }
+.principle h3 { margin: 0 0 0.5rem; font-size: 1.3rem; }
+.principle p { color: var(--ink-2); margin-bottom: 1rem; }
+.principle pre { margin: 0; }
+
+.string { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; align-items: start; }
+.string pre { margin: 0 0 1rem; }
+.points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem 2.5rem; margin: 2.5rem 0 0; padding: 0; list-style: none; }
+.points h3 { margin: 0 0 0.35rem; font-size: 1.05rem; }
+.points p { margin: 0; color: var(--ink-2); font-size: 0.95rem; }
+
+.readout { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0 0 2.5rem; border: 1px solid var(--rule); border-radius: 14px; background: var(--panel); }
+.readout div { padding: 1.1rem 1.3rem; border-right: 1px solid var(--rule); }
+.readout div:last-child { border-right: 0; }
+.readout b { display: block; font: 800 1.9rem/1 var(--display); color: var(--accent); margin-bottom: 0.45rem; }
+.readout span { font-size: 0.82rem; color: var(--muted); }
+.mirror { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; }
+.mirror pre { margin: 0.5rem 0 0; }
+.mirror p { margin: 0; font-size: 0.9rem; color: var(--ink-2); }
+
+.serve { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr); gap: 2rem; align-items: start; }
+.serve pre { margin: 0 0 1.2rem; }
+.tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.5rem 2rem; }
+.tool h3 { font-size: 1.05rem; margin: 0 0 0.35rem; }
+.tool p { font-size: 0.93rem; color: var(--ink-2); margin: 0; }
+
+.family { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+.family a { display: block; padding: 1.1rem 1.2rem; border: 1px solid var(--rule); border-radius: 12px; background: var(--panel); color: var(--ink); text-decoration: none; }
+.family a:hover { border-color: var(--accent); }
+.family b { font: 800 1.05rem/1.2 var(--display); }
+.family small { float: right; font: 0.75rem/1.6 var(--mono); color: var(--muted); }
+.family p { margin: 0.35rem 0 0; font-size: 0.88rem; color: var(--ink-2); }
+
+.install { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3rem; align-items: start; }
+.install pre { margin-bottom: 1rem; }
+.install h2 { margin-top: 0; }
+
+@media (max-width: 980px) {
+  .hero .wrap, .principles, .string, .install, .mirror, .serve { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; }
+  .hero { padding-top: 2.5rem; }
+  .tools, .readout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .readout div:nth-child(2) { border-right: 0; }
+  .readout div:nth-child(-n+2) { border-bottom: 1px solid var(--rule); }
+  .points, .family { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .tools { grid-template-columns: minmax(0, 1fr); }
+  .hero .title img { width: 5rem; }
+}
+</style>
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/site/icon.png" alt="">Rex</a>
+    <nav class="site-nav">
+      <a href="/docs/language.md">Language</a>
+      <a href="/serve">Serve</a>
+      <a href="/docs/rx-format.md">Formats</a>
+      <a href="/compare">Compare</a>
+      <a href="https://rx.run/">Viewer</a>
+      <a class="wide-only" href="https://github.com/creationix/rex">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <p class="kicker">Programmable JSON</p>
+      <div class="title">
+        <h1>Small arms, <em>big&nbsp;bite</em>.</h1>
+        <img src="/site/mascot.png" alt="Rex, a cheerful orange dinosaur">
+      </div>
+      <p class="lede">Rex is a small language that is a superset of JSON. It compiles to one printable string that you can keep in a database column or a JSON field, diff in git, and run anywhere Rex runs. For when JSON is too static and a whole scripting runtime is too much.</p>
+      <div class="actions">
+        <a class="button primary" href="/docs/language.md">Read the language</a>
+        <a class="button" href="#install">Install</a>
+        <a class="button" href="https://rx.run/">Open the RX viewer</a>
+      </div>
+      <p class="flux"><b>Pre-1.0, and in flux.</b> RX is based on REXC, Rex's compiled form, and has since diverged from it, optimized as a data format: the <code>rx</code> library on npm and the Rex compiler write data in two different encodings. Both work and both are documented here. They may be unified later; that isn't decided. <a href="#rx">More below.</a></p>
+    </div>
+
+    <figure class="listing">
+      <div class="tablist" role="tablist" aria-label="Examples">
+        <button role="tab" aria-selected="true" aria-controls="ex-handler">A handler</button>
+        <button role="tab" aria-selected="false" aria-controls="ex-exist">Existence</button>
+        <button role="tab" aria-selected="false" aria-controls="ex-loops">Comprehensions</button>
+        <button role="tab" aria-selected="false" aria-controls="ex-data">Data → RX</button>
+      </div>
+
+      <div class="panel" id="ex-handler" role="tabpanel">
+        <div class="part">
+          <header><b>articles.rex</b><span id="h-note">an HTTP handler, checked against <code>articles.rexd</code></span></header>
+<pre id="h-source"><code class="language-rex">unless headers.authorization do
+  status = 401
+  return {ok: false, error: "unauthorized"}
+end
+
+when method == "GET" do
+  rows = db.list("article:")
+  return {ok: true, articles: [json.parse(e.value) for e in rows]}
+end
+
+status = 405
+{ok: false, error: "method_not_allowed"}</code></pre>
+          <ul class="diags" id="h-diags" hidden></ul>
+        </div>
+        <div class="part out">
+          <header><b>articles.rexc</b><span><code>rex compile --domain articles.rexd</code> → <span id="h-size">206</span> bytes</span></header>
+<pre class="tape"><code id="h-rexc" class="language-rexc">(%?((headers$d,authorization)no'y(%=status$cy+;{1T^f'c,unauthorized}))?((eq%method$3,GET)11(%=rows$(Dl%8,article:);{R^t'8,articles>[rows$e$(Jp%(e$5,value))]}))=status$cG+{2,okf'5,errori,method_not_allowed})</code></pre>
+        </div>
+        <div class="part out">
+          <header><b>The result</b><span id="h-request">with no authorization header</span></header>
+<pre><code id="h-result" class="language-rex">{ ok: false error: "unauthorized" }</code></pre>
+        </div>
+      </div>
+
+      <div class="panel" id="ex-exist" role="tabpanel" hidden>
+        <div class="part">
+          <header><b>Only <code>none</code> is absent</b><span>each line, run with <code>rex run -e</code></span></header>
+          <dl class="results">
+            <dt>0 or "fallback"</dt><dd>0</dd>
+            <dt>false or "fallback"</dt><dd>false</dd>
+            <dt>null or "fallback"</dt><dd>null</dd>
+            <dt>none or "fallback"</dt><dd>"fallback"</dd>
+            <dt>{}.missing or "fallback"</dt><dd>"fallback"</dd>
+            <dt>5 &gt; 3</dt><dd>5</dd>
+            <dt>3 &gt; 5</dt><dd>none</dd>
+            <dt>1 &lt; 2 &lt; 3</dt><dd>1</dd>
+          </dl>
+        </div>
+        <div class="part out">
+          <header><b>A comparison is its value, or <code>none</code></b><span>so it branches, chains and falls back</span></header>
+<pre><code class="language-rex">user = {name: "Ada"}
+when user.email do "send" else "skip" end   // "skip"</code></pre>
+        </div>
+      </div>
+
+      <div class="panel" id="ex-loops" role="tabpanel" hidden>
+        <div class="part">
+          <header><b>Comprehensions</b><span>a <code>none</code> is left out</span></header>
+          <dl class="results">
+            <dt>[x * x for x in 1..5]</dt><dd>[1, 4, 9, 16, 25]</dd>
+            <dt>[n % 3 == 0 and n for n in 1..20]</dt><dd>[3, 6, 9, 12, 15, 18]</dd>
+            <dt>{(k): v * 2 for k, v in {a: 1, b: 2}}</dt><dd>{a: 2, b: 4}</dd>
+            <dt>[x for x in [1, 0, false, null, "", none]]</dt><dd>[1, 0, false, null, ""]</dd>
+          </dl>
+        </div>
+        <div class="part out">
+          <header><b>sieve.rex</b><span><code>rex run sieve.rex max=30</code> → [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]</span></header>
+<pre><code class="language-rex">max = max or 100
+composites = {}
+n = 2
+while n * n &lt;= max do
+  unless composites.(n) do
+    m = n * n
+    while m &lt;= max do
+      composites.(m) = true
+      m += n
+    end
+  end
+  n += 1
+end
+[unless composites.(n) do n end for n in 2..max]</code></pre>
+        </div>
+      </div>
+
+      <div class="panel" id="ex-data" role="tabpanel" hidden>
+        <div class="part">
+          <header><b>site-manifest.json</b><span>edit me</span></header>
+          <textarea id="json-in" spellcheck="false" aria-label="JSON to encode">{
+  "/": {"title": "Home", "auth": false},
+  "/docs": {"title": "Docs", "auth": false},
+  "/dashboard": {"title": "Dashboard", "auth": true},
+  "/dashboard/projects": {"title": "Projects", "auth": true}
+}</textarea>
+        </div>
+        <div class="part out">
+          <header><b>site-manifest.rx</b><span class="sizes" id="rx-sizes">encoded in your browser by <code>@creationix/rx</code> 0.9.1</span></header>
+<pre class="tape"><code id="rx-out" class="language-rx"></code></pre>
+        </div>
+      </div>
+    </figure>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>A small language that's mostly JSON</h2>
+    <p class="lede">Every JSON document is already a Rex program. Rex adds just enough to make decisions: names, guards, loops, comprehensions and templates. One idea runs through all of it.</p>
+    <div class="principles">
+      <div class="principle">
+        <h3>Existence, not truthiness</h3>
+        <p>Only <code>none</code> means absent. <code>0</code>, <code>false</code>, <code>null</code> and <code>""</code> are all values, so a default never eats a real zero. <code>and</code>, <code>or</code>, <code>when</code> and <code>unless</code> all ask the same question: is it there?</p>
+<pre><code class="language-rex">retries = config.retries or 3   // 0 stays 0
+name = user.nickname or user.name or "friend"</code></pre>
+      </div>
+      <div class="principle">
+        <h3>Comparisons return a value</h3>
+        <p><code>5 &gt; 3</code> is <code>5</code> and <code>3 &gt; 5</code> is <code>none</code>. A comparison works as a test, a filter and a fallback, and comparisons chain.</p>
+<pre><code class="language-rex">when 0 &lt;= score &lt;= 100 do
+  grade = score &gt;= 90 and "A" or score &gt;= 80 and "B" or "C"
+end</code></pre>
+      </div>
+      <div class="principle">
+        <h3>Guards read like rules</h3>
+        <p><code>when</code> and <code>unless</code> are blocks, and <code>return</code> leaves early. Access control and routing read as the policy they are.</p>
+<pre><code class="language-rex">unless user.role == "admin" or doc.owner == user.id do
+  return {ok: false, error: "forbidden"}
+end</code></pre>
+      </div>
+      <div class="principle">
+        <h3>Comprehensions keep what exists</h3>
+        <p>An array or object comprehension leaves out each <code>none</code>, so a filter is an <code>and</code>. Templates build strings, and a tag such as <code>html</code> can escape what goes in.</p>
+<pre><code class="language-rex">adults = [u.age &gt;= 18 and u.name for u in users]
+byId = {(u.id): u for u in users}
+greeting = `Hello, ${user.name}!`</code></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>A program is one string</h2>
+    <p class="lede">Rex compiles to REXC: printable text, with no binary to base64 and no files to ship. The handler above is 206 bytes. Each colour is one kind of value, and RX, the data-only part of REXC, uses the same tags.</p>
+    <div class="string">
+      <div>
+<pre class="tape"><code class="language-rexc">(%?((headers$d,authorization)no'y(%=status$cy+;{1T^f'c,unauthorized}))?((eq%method$3,GET)11(%=rows$(Dl%8,article:);{R^t'8,articles>[rows$e$(Jp%(e$5,value))]}))=status$cG+{2,okf'5,errori,method_not_allowed})</code></pre>
+        <ul class="legend">
+          <li style="--c:var(--tag-str)"><b>,</b>string</li>
+          <li style="--c:var(--tag-int)"><b>+</b>integer</li>
+          <li style="--c:var(--tag-ref)"><b>'</b>literal</li>
+          <li style="--c:var(--tag-var)"><b>$</b>variable</li>
+          <li style="--c:var(--tag-op)"><b>%</b>opcode</li>
+          <li style="--c:var(--tag-obj)"><b>{ }</b>object</li>
+          <li style="--c:var(--tag-arr)"><b>[ ]</b>array</li>
+          <li style="--c:var(--tag-ptr)"><b>^</b>pointer</li>
+        </ul>
+      </div>
+      <div>
+        <p class="muted" style="margin:0 0 0.5rem;font-size:0.85rem">And back: <code>rex decompile articles.rexc</code></p>
+<pre><code class="language-rex">unless headers.authorization do
+  status = 401
+  return {
+    ok: false
+    error: "unauthorized"
+  }
+end
+when method == "GET" do
+  rows = Dl("article:")
+  return {
+    ok: true
+    articles: [Jp(e.value) for e in rows]
+  }
+end
+...</code></pre>
+      </div>
+    </div>
+    <ul class="points">
+      <li><h3>Keep it with the data</h3><p>A rule, a route or a migration lives in the same row, document or header as what it acts on, and changes without a deploy.</p></li>
+      <li><h3>Repeats are shared</h3><p>Where a value or a run of values repeats, the encoder writes a <code>^</code> pointer to the first copy instead.</p></li>
+      <li><h3>Bounded by design</h3><p>The host sets a gas limit, charged per loop iteration, and a script reaches the outside world only through what the host binds.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Domains say what the host gives</h2>
+    <p class="lede">A <code>.rexd</code> file declares what the host provides: its values, what a script may change, and its functions. The checker holds scripts to it, the editor completes from it, and short codes keep the compiled string small.</p>
+    <div class="principles">
+      <div class="principle">
+        <h3>articles.rexd</h3>
+<pre><code id="articles-rexd" class="language-rexd">extern method: str
+extern mut status: int
+extern headers: {*: str}
+
+extern "Dl" db.list(prefix: str) -> [{key: str, value: str}]
+extern "Jp" json.parse(text: str) -> some</code></pre>
+      </div>
+      <div class="principle">
+        <h3>A script, checked against it</h3>
+<pre><code class="language-rex">items = db.list(42)
+headers.cookie.size</code></pre>
+<pre><code class="language-errors">$ rex check --domain articles.rexd bad.rex
+bad.rex:1:9: error: expected str for argument 'prefix' of db.list, got int
+bad.rex:2:1: warning: unknown property 'size' on some branches of str | none</code></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="serve">
+  <div class="wrap">
+    <h2>rex-serve: a site made of Rex files</h2>
+    <p class="lede">An HTTP server where every route is a <code>.rex</code> file: middleware, pages from Markdown and templates, a JSON API on a key-value database, and WebSocket channels. Its <code>.rexd</code> declares everything a handler can use, so every route is checked when the server starts and on every save.</p>
+    <div class="serve">
+<pre><code>routes/
+  _middleware.rex          runs first, for everything
+  _layouts/page.html       private: read, never served
+  index.rex                GET /
+  api/
+    _middleware.rex        checks the API key
+    articles.rex           /api/articles
+    articles/[slug].rex    /api/articles/:slug
+  _ws/cursors.rex          rewrites each WebSocket message</code></pre>
+      <div>
+<pre><code class="language-rex">/* routes/api/articles/[slug].rex */
+record = db.get(`article:${params.slug}`)
+unless record do
+  res.status = 404
+  return {ok: false, error: "not_found"}
+end
+{ok: true, article: json.parse(record)}</code></pre>
+        <div class="actions">
+          <a class="button" href="/serve">How rex-serve works</a>
+          <a class="button" href="https://rex-serve-demo.vercel.app/">Try the live demo</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="rx" class="band">
+  <div class="wrap">
+    <h2>RX: JSON you read without parsing</h2>
+    <p class="lede">RX is the data half: the same data model as JSON, written so a reader can jump straight to the value it needs. Encode once, then query the encoded text in place, with no parse, no object graph and almost no garbage. It's <em>no-SQL SQLite</em> for build manifests, route tables and other big documents that are written once and read sparsely.</p>
+    <div class="readout">
+      <div><b>92 → 5.1 MB</b><span>a real deployment manifest, JSON to RX</span></div>
+      <div><b>0.003 ms</b><span>to look up one of 35,000 routes, in about 16 index hops</span></div>
+      <div><b>69 ms</b><span>to do the same by parsing the JSON first</span></div>
+      <div><b>~10</b><span>heap allocations for that lookup, against 2.6 million</span></div>
+    </div>
+    <div class="mirror">
+      <div>
+        <p><b>Two encodings.</b> RX began as the data part of REXC and has been optimized on its own since. The <a href="https://github.com/creationix/rx">rx library</a> (<code>@creationix/rx</code> on npm, and the <a href="https://rx.run/">viewer</a>) reads right to left: a value's tag and size come last. The Rex compiler writes REXC left to right, tag first. Here is <code>{"users":["alice","bob"],"version":3}</code> in each:</p>
+      </div>
+      <div>
+        <p class="muted">@creationix/rx 0.9.1 · <a href="https://github.com/creationix/rx/blob/main/docs/rx-format.md">its spec</a></p>
+<pre class="tape"><code class="language-rx">+6version,7bob,3alice,5;cusers,5:w</code></pre>
+        <p class="muted" style="margin-top:1rem">rex encode · <a href="/docs/rx-format.md">its spec</a></p>
+<pre class="tape"><code class="language-rexc">{5,users[5,alice3,bob]7,version6+}</code></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Runs where you are</h2>
+    <p class="lede">One Rust core, <code>rex-core</code>, with a way in from each place a script might run.</p>
+    <div class="tools">
+      <div class="tool"><h3>The <code>rex</code> CLI</h3><p>Run, compile, decompile, check, format and inspect, a REPL, and <code>encode</code> and <code>decode</code> between JSON and RX.</p></div>
+      <div class="tool"><h3>VS Code</h3><p>Highlighting, diagnostics, hover, go to definition and rename, a command to run the current file, and highlighting for REXC and RX too.</p></div>
+      <div class="tool"><h3>Any editor, any agent</h3><p><code>rex lsp</code> is a language server, and <code>rex mcp</code> gives an AI agent tools to check, compile, parse and evaluate Rex.</p></div>
+      <div class="tool"><h3>rex-serve</h3><p>An HTTP server where every route is a <code>.rex</code> file: middleware, templates, a KV store and WebSockets. <a href="/serve">More about it.</a></p></div>
+      <div class="tool"><h3>Node.js</h3><p>A native addon (<code>crates/rex-node</code>) that compiles Rex and encodes JavaScript values to RX.</p></div>
+      <div class="tool"><h3>LuaJIT</h3><p>FFI bindings (<code>crates/rex-luajit</code>) to decode and evaluate REXC from Lua.</p></div>
+      <div class="tool"><h3>The browser</h3><p><code>crates/rex-wasm</code> checks, compiles and parses Rex in WebAssembly.</p></div>
+      <div class="tool"><h3>RX in JavaScript</h3><p><code>@creationix/rx</code> encodes and reads RX, with a read-only Proxy that works like plain objects, and an <code>rx</code> CLI.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>One of a family</h2>
+    <p class="lede">RX is the latest of several formats for the same problem: big JSON-shaped data that's slow to parse and wasteful to repeat. Each tried something the next one kept or dropped.</p>
+    <div class="family">
+      <a href="/compare#rx"><small>2026</small><b>RX</b><p>Text you query in place: pointers, chains and sorted indexes.</p></a>
+      <a href="/compare#dd-json"><small>2026</small><b>dd-json</b><p>JSON with <code>@</code> back-references: still JSON-shaped, still streamable.</p></a>
+      <a href="/compare#n2"><small>2025</small><b>N₂</b><p>Binary, reverse TLV, built for HTTP range requests on static storage.</p></a>
+      <a href="/compare#d2"><small>2025</small><b>D2</b><p>JSONL whose numbers point to other lines: lazy and append-only.</p></a>
+      <a href="/compare#jsonito"><small>2025</small><b>JSONito</b><p>JSON's little nephew: about half the size, safe in URLs and headers.</p></a>
+      <a href="/compare#nibs"><small>2022</small><b>Nibs</b><p>Binary and read in place, and simple to implement.</p></a>
+    </div>
+    <p><a href="/compare">Compare them all, with JSON, MessagePack and CBOR →</a></p>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap install">
+    <div>
+      <h2>Install</h2>
+      <p class="lede">The <code>rex</code> CLI builds from source with Cargo; there are no release binaries yet. The RX library and its CLI are on npm, and the extension is on the VS Code Marketplace.</p>
+      <p>Then read the <a href="/docs/language.md">language reference</a>, the <a href="/docs/rex-types.md">type system</a>, and the specs for <a href="/docs/rexc-bytecode.md">REXC</a> and <a href="/docs/rx-format.md">RX</a>. Every rule is pinned by an example in the <a href="/docs/spec-by-example.md">spec by example</a>.</p>
+    </div>
+    <div>
+<pre><code>cargo install --git https://github.com/creationix/rex rex-cli
+rex run -e '[x * x for x in 1..5]'
+rex check routes/ --domain server.rexd</code></pre>
+<pre><code>npm install @creationix/rx          # the library
+npx @creationix/rx data.rx users 0  # the CLI</code></pre>
+<pre><code>code --install-extension creationix.rex-vscode</code></pre>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <span>Rex · programmable JSON · MIT</span>
+    <nav><a href="/docs/language.md">Language</a><a href="/docs/rex-types.md">Types</a><a href="/docs/rexc-bytecode.md">REXC</a><a href="/docs/rx-format.md">RX</a><a href="/serve">rex-serve</a><a href="/compare">Compare</a><a href="https://github.com/creationix/rex">GitHub</a><a href="https://revision.studio">Served by revision</a></nav>
+  </div>
+</footer>
+
+<script type="module">
+import { encoded, highlight } from "/site/highlight.js"
+import { editable } from "/site/editor.js"
+import { stringify } from "/vendor/rx-0.9.1.js"
+
+// The example tabs
+for (const tab of document.querySelectorAll('.tablist [role="tab"]')) {
+  tab.addEventListener("click", () => {
+    for (const other of tab.parentElement.children) {
+      other.setAttribute("aria-selected", String(other === tab))
+      document.getElementById(other.getAttribute("aria-controls")).hidden = other !== tab
+    }
+  })
+}
+
+// Data → RX: encode the JSON as it's typed
+const input = document.getElementById("json-in")
+const output = document.getElementById("rx-out")
+const sizes = document.getElementById("rx-sizes")
+const bytes = (text) => new TextEncoder().encode(text).length
+function encode() {
+  try {
+    const value = JSON.parse(input.value)
+    const rx = stringify(value)
+    output.innerHTML = encoded(rx, true)
+    sizes.innerHTML = `JSON <b>${bytes(JSON.stringify(value))}</b> bytes, minified → RX <b>${bytes(rx)}</b>`
+  } catch (error) {
+    output.textContent = ""
+    sizes.textContent = error instanceof SyntaxError ? "not JSON yet" : String(error)
+  }
+}
+input.addEventListener("input", encode)
+encode()
+
+// The handler, live: compiled, checked and run by rex-wasm (/site/rex/, built by crates/rex-wasm/build-site.sh).
+// Until it loads, or if it can't, the panel shows the same handler as static text.
+const REQUESTS = [
+  { label: "No authorization", says: "with no authorization header", inputs: 'headers = {}\nmethod = "GET"' },
+  { label: "GET", says: "as an authorized GET", inputs: 'headers = {authorization: "Bearer x"}\nmethod = "GET"',
+    note: "This page has no database, so db.list finds no articles." },
+  { label: "DELETE", says: "as an authorized DELETE", inputs: 'headers = {authorization: "Bearer x"}\nmethod = "DELETE"' },
+]
+try {
+  const rex = await import("/site/rex/rex_wasm.js")
+  await rex.default()
+  const domain = document.getElementById("articles-rexd").textContent
+  const rexc = document.getElementById("h-rexc")
+  const size = document.getElementById("h-size")
+  const diags = document.getElementById("h-diags")
+  const result = document.getElementById("h-result")
+  const says = document.getElementById("h-request")
+  const note = document.createElement("p")
+  note.className = "run-note"
+  result.parentElement.after(note)
+  let request = REQUESTS[0]
+  let source = ""
+
+  // Where a diagnostic is, as line:column, from its offset
+  const at = (offset) => {
+    const before = source.slice(0, offset).split("\n")
+    return `${before.length}:${before.at(-1).length + 1}`
+  }
+  function update() {
+    const compiled = rex.compile(source, domain)
+    rexc.innerHTML = encoded(compiled, false)
+    size.textContent = new TextEncoder().encode(compiled).length
+    const found = rex.check(source, domain)
+    diags.replaceChildren(...found.map((d) => {
+      const li = document.createElement("li")
+      li.className = d.severity
+      li.textContent = `${at(d.start)} ${d.severity}: ${d.message}`
+      return li
+    }))
+    diags.hidden = found.length === 0
+    const run = rex.run(`${request.inputs}\n${source}`, domain, 1_000_000n)
+    result.textContent = run.error ? `error: ${run.error}` : run.value
+    result.className = run.error ? "language-errors" : "language-rex"
+    highlight(result.parentElement)
+    says.textContent = request.says
+    note.textContent = request.note ?? ""
+    note.hidden = !request.note
+  }
+
+  // Requests to run it with, in place of the header's note
+  const chips = document.createElement("span")
+  chips.className = "requests"
+  for (const r of REQUESTS) {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.textContent = r.label
+    button.setAttribute("aria-pressed", String(r === request))
+    button.addEventListener("click", () => {
+      request = r
+      for (const other of chips.children) other.setAttribute("aria-pressed", String(other === button))
+      update()
+    })
+    chips.append(button)
+  }
+  says.after(chips)
+  says.hidden = true
+  document.getElementById("h-note").textContent = "edit me: it compiles, checks and runs as you type"
+
+  editable(document.getElementById("h-source"), "articles.rex, editable", (text) => {
+    source = text
+    update()
+  })
+} catch (error) {
+  console.warn("The live handler is off: rex-wasm didn't load.", error)
+}
+</script>
+</body>
+</html>

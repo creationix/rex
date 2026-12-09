@@ -1,0 +1,179 @@
+/* The Rex site: warm and friendly, taken from the mascot, with one colour per encoding tag.
+   The tag colours are the RX viewer's (packages/web-viewer/src/lib/colors.ts) in the dark
+   theme, deepened for the light one, so the site and the viewer agree. Every page links
+   this; Markdown pages get it through /_layout.html. */
+
+:root {
+  /* Each colour as light-dark(light, dark): the page follows the system unless the
+     reader chose a theme (site/theme.js sets data-theme, which sets color-scheme). */
+  color-scheme: light dark;
+  --ground: light-dark(#fbf6ee, #14110d);
+  --panel: light-dark(#ffffff, #1b1612);
+  --inset: light-dark(#f5ede1, #221c16);
+  --rule: light-dark(#e8dece, #30281f);
+  --rule-2: light-dark(#d6c7b1, #44392c);
+  --ink: light-dark(#1f1a14, #f4ece1);
+  --ink-2: light-dark(#4b4137, #cfc3b4);
+  --muted: light-dark(#7f7368, #938778);
+  --accent: light-dark(#c2410c, #ffa52e);
+  --accent-ink: light-dark(#ffffff, #1a1005);
+  --accent-wash: light-dark(#fde8d3, #3a2410);
+  --glow: light-dark(rgb(255 160 60 / 0.18), rgb(255 150 30 / 0.12));
+
+  /* One colour per tag, in RX and in REXC */
+  --tag-ref: light-dark(#b42318, #fb7676);    /* '  refs and literals: true, false, null */
+  --tag-str: light-dark(#a8530a, #fbb676);    /* ,  strings */
+  --tag-int: light-dark(#4a7a0c, #b6fb76);    /* +  integers */
+  --tag-dec: light-dark(#157a3a, #76fb76);    /* *  decimals */
+  --tag-var: light-dark(#0f766e, #76fbb6);    /* $  variables (REXC) */
+  --tag-chain: light-dark(#1d64b0, #76b6fb);  /* .  chains */
+  --tag-obj: light-dark(#4338ca, #8f8ffd);    /* :  { }  objects */
+  --tag-ptr: light-dark(#7e36c8, #b676fb);    /* ^  pointers */
+  --tag-arr: light-dark(#b0185a, #fb76b6);    /* ;  [ ]  arrays */
+  --tag-idx: light-dark(#6b6560, #a09a94);    /* #  indexes */
+  --tag-op: var(--accent);                    /* %  opcodes (REXC) */
+  --tag-ctl: light-dark(#5b4f45, #d8cbbb);    /* ( ) ? = > and the rest of REXC's control */
+
+  /* Rex source */
+  --s-keyword: var(--accent);
+  --s-type: var(--tag-chain);
+  --s-number: var(--tag-int);
+  --s-string: var(--tag-str);
+  --s-literal: var(--tag-ref);
+  --s-comment: var(--muted);
+  --s-error: light-dark(#b3261e, #ff8a80);
+  --s-warning: light-dark(#9a6700, #f2c75c);
+
+  --display: ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, sans-serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+
+  --measure: 44rem;
+  --wide: 74rem;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-top: 5rem; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 17px/1.65 var(--sans); }
+img, svg { max-width: 100%; height: auto; }
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+a:hover { text-decoration-thickness: 2px; }
+::selection { background: var(--accent-wash); }
+
+h1, h2, h3, h4 { font-family: var(--display); font-weight: 800; line-height: 1.12; letter-spacing: -0.015em; margin: 2em 0 0.6em; }
+h1 { font-size: clamp(2.2rem, 5vw, 3.3rem); letter-spacing: -0.03em; margin-top: 0; }
+h2 { font-size: 1.7rem; }
+h3 { font-size: 1.25rem; }
+h4 { font-size: 1.05rem; }
+p, ul, ol, dl, table, pre, blockquote, figure { margin: 0 0 1.1em; }
+hr { border: 0; border-top: 1px solid var(--rule); margin: 3rem 0; }
+.lede { font-size: 1.22rem; line-height: 1.55; color: var(--ink-2); }
+.kicker { font: 700 0.76rem/1 var(--sans); letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); margin: 0 0 1rem; }
+/* A post's date and kind, from its front matter (_layout.html) */
+.kicker:empty { display: none; }
+.kicker[data-kind]:not([data-kind=""])::before { content: attr(data-kind) " · "; }
+.muted { color: var(--muted); }
+.wrap { width: min(var(--wide), 100% - 3rem); margin-inline: auto; }
+
+/* Code */
+code, pre, kbd { font-family: var(--mono); font-variant-ligatures: none; }
+:not(pre) > code { font-size: 0.86em; padding: 0.1em 0.34em; border-radius: 5px; background: var(--inset); border: 1px solid var(--rule); overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+pre { font-size: 0.82rem; line-height: 1.6; background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 1.1rem 1.3rem; overflow-x: auto; tab-size: 2; }
+pre code { font-size: inherit; background: none; border: 0; padding: 0; white-space: pre; }
+.k { color: var(--s-keyword); font-weight: 700; }
+.t { color: var(--s-type); }
+.n { color: var(--s-number); }
+.s { color: var(--s-string); }
+.l { color: var(--s-literal); }
+.c { color: var(--s-comment); font-style: italic; }
+pre:has(> code.language-errors) { border-left: 3px solid var(--s-error); color: var(--s-error); }
+pre:has(> code.language-errors) code { white-space: pre-wrap; }
+.warning { color: var(--s-warning); }
+
+/* An encoded value (RX or REXC), coloured by tag. Each token is its tag, the varint beside it,
+   and a string's body: --c is the tag's colour. In a .tape every token is also a segment. */
+.tk { color: var(--c); }
+.tk > .v { opacity: 0.6; }
+pre:has(> code.language-rx), pre:has(> code.language-rext), pre:has(> code.language-rexc) { white-space: pre-wrap; }
+pre:has(> code.language-rx) code, pre:has(> code.language-rext) code, pre:has(> code.language-rexc) code { white-space: pre-wrap; word-break: break-all; }
+.tape .tk { background: color-mix(in srgb, var(--c) 13%, transparent); border-bottom: 2px solid color-mix(in srgb, var(--c) 70%, transparent); border-radius: 2px; margin-right: 1px; }
+.legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0; padding: 0; list-style: none; font: 0.78rem/1.5 var(--sans); color: var(--muted); }
+.legend b { font: 700 0.85rem/1 var(--mono); color: var(--c); margin-right: 0.3rem; }
+
+/* Header and footer */
+.site-header { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--ground) 86%, transparent); backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--rule); }
+.site-header .wrap { display: flex; align-items: center; gap: 2rem; height: 3.75rem; }
+.brand { display: flex; align-items: center; gap: 0.55rem; color: var(--ink); text-decoration: none; font: 800 1.3rem/1 var(--display); letter-spacing: -0.02em; }
+.brand img { width: 2rem; height: 2rem; }
+.site-nav { display: flex; gap: 1.6rem; margin-left: auto; font: 500 0.92rem/1 var(--sans); }
+.site-nav a { color: var(--ink-2); text-decoration: none; }
+.site-nav a:hover, .site-nav a[aria-current] { color: var(--accent); }
+.site-footer { border-top: 1px solid var(--rule); margin-top: 6rem; padding: 2.5rem 0 3.5rem; font: 0.88rem/1.6 var(--sans); color: var(--muted); }
+.site-footer .wrap { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; justify-content: space-between; }
+.site-footer nav { display: flex; flex-wrap: wrap; gap: 1.5rem; }
+.site-footer a { color: var(--muted); }
+@media (max-width: 760px) {
+  .site-header .wrap { gap: 1rem; }
+  .site-nav { gap: 1rem; font-size: 0.85rem; overflow-x: auto; }
+  .site-nav .wide-only { display: none; }
+}
+.theme-toggle { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; padding: 0; border: 1px solid var(--rule); border-radius: 9px; background: var(--panel); color: var(--ink-2); cursor: pointer; flex: none; }
+.theme-toggle:hover { color: var(--accent); border-color: var(--accent); }
+.theme-toggle svg { width: 1.05rem; height: 1.05rem; }
+
+/* Buttons */
+.button { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.72rem 1.25rem; border-radius: 999px; font: 700 0.95rem/1 var(--sans); text-decoration: none; border: 1px solid var(--rule-2); color: var(--ink); background: var(--panel); }
+.button:hover { border-color: var(--accent); color: var(--accent); }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.button.primary:hover { filter: brightness(1.08); color: var(--accent-ink); }
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+
+/* Tables */
+table { border-collapse: collapse; width: 100%; font: 0.9rem/1.5 var(--sans); font-variant-numeric: tabular-nums; display: block; overflow-x: auto; }
+th, td { text-align: left; padding: 0.55rem 0.85rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-weight: 700; color: var(--ink-2); border-bottom-color: var(--rule-2); }
+
+blockquote { margin-left: 0; padding: 0.2rem 0 0.2rem 1.25rem; border-left: 3px solid var(--accent); color: var(--ink-2); }
+
+/* A note that the project is in flux */
+.flux { padding: 0.8rem 1.05rem; border: 1px dashed var(--rule-2); border-left: 3px solid var(--accent); border-radius: 0 10px 10px 0; background: var(--inset); font: 0.9rem/1.55 var(--sans); color: var(--ink-2); }
+.flux b { color: var(--ink); }
+
+/* A prose page: the references, the comparison (Markdown, through _layout.html) */
+.doc { display: grid; grid-template-columns: 15rem minmax(0, var(--measure)) 13rem; gap: 3rem; justify-content: center; width: min(88rem, 100% - 3rem); margin: 3rem auto 0; }
+.doc > article { min-width: 0; }
+.doc aside { position: sticky; top: 5rem; align-self: start; max-height: calc(100vh - 6rem); overflow-y: auto; font: 0.85rem/1.45 var(--sans); padding-bottom: 2rem; }
+.doc aside h2, .doc aside summary { font: 700 0.72rem/1 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin: 0 0 0.9rem; }
+.doc aside summary { cursor: pointer; list-style: none; }
+@media (min-width: 861px) { .doc aside summary { pointer-events: none; } }
+.doc aside ol, .doc aside ul { list-style: none; padding: 0; margin: 0; }
+.doc .contents ul ul { display: none; } /* {{toc}}'s parts: the outline shows those of the section being read */
+.doc aside a { display: block; padding: 0.28rem 0 0.28rem 0.8rem; border-left: 2px solid transparent; color: var(--ink-2); text-decoration: none; }
+.doc aside a:hover { color: var(--accent); }
+.doc aside a.here { color: var(--accent); border-left-color: var(--accent); }
+.doc article h2 { padding-top: 0.6rem; border-top: 1px solid var(--rule); }
+.doc article h1 + h2, .doc article h1 + p + h2 { border-top: 0; }
+.doc article :is(h2, h3, h4) { position: relative; }
+.doc article :is(h2, h3, h4) .anchor { position: absolute; left: -1.1em; color: var(--muted); text-decoration: none; opacity: 0; font-weight: 400; }
+.doc article :is(h2, h3, h4):hover .anchor { opacity: 1; }
+.doc article li > p { margin: 0; }
+.doc article li { margin: 0.25em 0; }
+.doc article img { border-radius: 8px; }
+/* The comparison page is mostly a wide table: it takes the outline's room */
+@media (min-width: 861px) { [data-path^="/compare"] .doc { grid-template-columns: 14rem minmax(0, 64rem); } }
+[data-path^="/compare"] .doc .outline { display: none; }
+[data-path^="/compare"] .doc article :is(p, ul, ol, h1, h3, .flux) { max-width: var(--measure); }
+@media (max-width: 1180px) {
+  .doc { grid-template-columns: 14rem minmax(0, var(--measure)); }
+  .doc .outline { display: none; }
+}
+@media (max-width: 860px) {
+  .doc { grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 1.5rem; }
+  .doc aside.contents { position: static; max-height: none; border: 1px solid var(--rule); border-radius: 10px; padding: 1rem; margin-bottom: 2rem; }
+  .doc aside.contents details:not([open]) > :not(summary) { display: none; }
+  body { font-size: 16px; }
+}
+[data-path^="/compare"] .doc article table { font-size: 0.84rem; }
+[data-path^="/compare"] .doc article :is(th, td) { padding: 0.5rem 0.6rem; }

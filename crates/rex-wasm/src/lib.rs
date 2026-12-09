@@ -73,6 +73,85 @@ pub fn parse(source: &str) -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(&result).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// Compile and run a Rex source string, as `rex run` does. In JavaScript it's `run`.
+/// Returns `{ bytecode, value, gas }` on success, where `value` is the result written as `rex run`
+/// prints it, or `{ bytecode, error }` when the program fails.
+/// Pass an empty string for `rexd_source` to run without a domain, and 0 for `gas` for no limit.
+#[wasm_bindgen(js_name = "run")]
+pub fn eval(source: &str, rexd_source: &str, gas: u64) -> Result<JsValue, JsValue> {
+    let bytecode = if rexd_source.is_empty() {
+        rex_core::compile(source)
+    } else {
+        rex_core::compile_with_domain(source, rexd_source)
+    };
+    let mut ctx = rex_core::interpret::Context::default();
+    ctx.gas_limit = gas;
+    let result = match rex_core::interpret::run(&bytecode, ctx) {
+        Ok(run) => {
+            let mut value = String::new();
+            write_value(&mut value, run.value, &run.heap);
+            EvalResult { bytecode: bytecode.clone(), value: Some(value), gas: Some(run.gas), error: None }
+        }
+        Err(e) => EvalResult { bytecode: bytecode.clone(), value: None, gas: None, error: Some(e.to_string()) },
+    };
+    serde_wasm_bindgen::to_value(&result).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// A runtime value, written as `rex run` prints it (crates/rex-cli/src/main.rs, `write_value`), without colour.
+fn write_value(out: &mut String, value: rex_core::heap::Value, heap: &rex_core::heap::Heap) {
+    use rex_core::heap::FloatValue;
+    use std::fmt::Write;
+
+    if value.is_none() { out.push_str("none"); return; }
+    if value.is_null() { out.push_str("null"); return; }
+    if let Some(b) = value.as_bool() { let _ = write!(out, "{b}"); return; }
+    if let Some(n) = value.as_i64() { let _ = write!(out, "{n}"); return; }
+    if let Some(id) = value.float_id() {
+        match &heap.floats[id as usize] {
+            FloatValue::Float(n) => { let _ = write!(out, "{n}"); }
+            FloatValue::Decimal { sig, exp } => { let _ = write!(out, "{sig}e{exp}"); }
+        }
+        return;
+    }
+    if let Some(s) = value.as_str(heap) { let _ = write!(out, "{s:?}"); return; }
+    if value.is_array() {
+        let items = heap.array_items(value);
+        if items.is_empty() { out.push_str("[]"); return; }
+        out.push_str("[ ");
+        for (i, &item) in items.iter().enumerate() {
+            if i > 0 { out.push_str(", "); }
+            write_value(out, item, heap);
+        }
+        out.push_str(" ]");
+        return;
+    }
+    if value.is_object() {
+        let pairs = heap.object_pairs(value);
+        if pairs.is_empty() { out.push_str("{}"); return; }
+        out.push_str("{ ");
+        for (i, &(k, v)) in pairs.iter().enumerate() {
+            if i > 0 { out.push(' '); }
+            let _ = write!(out, "{}: ", heap.resolve_str(k));
+            write_value(out, v, heap);
+        }
+        out.push_str(" }");
+        return;
+    }
+    if let Some(idx) = value.host_id() { let _ = write!(out, "<host:{idx}>"); return; }
+    let _ = write!(out, "{value:?}");
+}
+
+#[derive(serde::Serialize)]
+struct EvalResult {
+    bytecode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gas: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
 #[derive(serde::Serialize)]
 struct DiagnosticJs {
     message: String,

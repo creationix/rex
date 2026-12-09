@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · Rex</title>
+<script type="module" src="/site/doc.js"></script>
+</head>
+<body data-path="{{path}}">
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/site/icon.png" alt="">Rex</a>
+    <nav class="site-nav">
+      <a href="/docs/language.md">Language</a>
+      <a href="/serve">Serve</a>
+      <a href="/docs/rx-format.md">Formats</a>
+      <a href="/compare">Compare</a>
+      <a href="https://rx.run/">Viewer</a>
+      <a class="wide-only" href="https://github.com/creationix/rex">GitHub</a>
+    </nav>
+  </div>
+</header>
+<div class="doc">
+  <aside class="contents"><details open><summary>Contents</summary><nav>{{toc}}</nav></details></aside>
+  <article>
+<p class="kicker" data-kind="{{kind}}">{{date}}</p>
+{{content}}
+  </article>
+  <aside class="outline"><h2>On this page</h2><nav></nav></aside>
+</div>
+<footer class="site-footer">
+  <div class="wrap">
+    <span>Rex · programmable JSON · MIT</span>
+    <nav><a href="/docs/language.md">Language</a><a href="/docs/rex-types.md">Types</a><a href="/docs/rexc-bytecode.md">REXC</a><a href="/docs/rx-format.md">RX</a><a href="/serve">rex-serve</a><a href="/compare">Compare</a><a href="https://github.com/creationix/rex">GitHub</a><a href="https://revision.studio">Served by revision</a></nav>
+  </div>
+</footer>
+</body>
+</html>
