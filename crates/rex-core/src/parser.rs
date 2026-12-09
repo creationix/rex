@@ -33,7 +33,43 @@ pub fn parse_with_cache(
 ) -> (rowan::GreenNode, Vec<ParseError>) {
     let mut p = Parser::new(source, tokens, cache);
     p.parse_program();
-    p.finish()
+    let (green, mut errors) = p.finish();
+    check_assignment_targets(&crate::syntax::SyntaxNode::new_root(green.clone()), &mut errors);
+    // One error per position: the first reported there is the most specific.
+    errors.sort_by_key(|e| e.span.start);
+    errors.dedup_by_key(|e| e.span.start);
+    (green, errors)
+}
+
+/// Only a name or a property (`x`, `a.b`, `a.(k)`) can be assigned to. Any
+/// expression parses on the left of `=`, so this is checked on the finished
+/// tree. Declarations are left alone: `extern` and `type` use the same node
+/// for `name: Type`.
+fn check_assignment_targets(root: &crate::syntax::SyntaxNode, errors: &mut Vec<ParseError>) {
+    use crate::syntax::SyntaxNode;
+    for node in root.descendants().filter(|n| n.kind() == SyntaxKind::AssignExpr) {
+        if node.ancestors().any(|a| matches!(a.kind(), SyntaxKind::ExternDecl | SyntaxKind::TypeDecl)) {
+            continue;
+        }
+        let Some(target) = node.children_with_tokens().find(|c| !c.kind().is_trivia()) else { continue };
+        if matches!(target.kind(), SyntaxKind::Ident | SyntaxKind::NavExpr) { continue; }
+        let range = target.text_range();
+        let text = target.to_string();
+        let text = text.trim();
+        // `snippet-1` is `snippet - 1`: a hyphen in a name must be followed by a letter.
+        let hyphen_digit = target.as_node().is_some_and(|n: &SyntaxNode| {
+            n.kind() == SyntaxKind::BinaryExpr
+                && n.children_with_tokens().any(|c| c.kind() == SyntaxKind::Minus)
+                && text.split('-').last().is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))
+                && !text.contains(' ')
+        });
+        let message = if hyphen_digit {
+            format!("cannot assign to `{text}`, which is a subtraction: in a name, a hyphen must be followed by a letter")
+        } else {
+            format!("cannot assign to `{text}`: only a name or a property can be assigned")
+        };
+        errors.push(ParseError { span: range.start().into()..range.end().into(), message });
+    }
 }
 
 // ── Binding powers for Pratt parsing ────────────────────────────────────
@@ -77,6 +113,22 @@ fn prefix_binding_power(kind: SyntaxKind) -> Option<u8> {
         }
         _ => None,
     }
+}
+
+/// A token kind as an error message names it.
+fn describe(kind: SyntaxKind) -> String {
+    let text = match kind {
+        SyntaxKind::LParen => "(", SyntaxKind::RParen => ")",
+        SyntaxKind::LBracket => "[", SyntaxKind::RBracket => "]",
+        SyntaxKind::LBrace => "{", SyntaxKind::RBrace => "}",
+        SyntaxKind::Colon => ":", SyntaxKind::Comma => ",", SyntaxKind::Eq => "=",
+        SyntaxKind::Arrow => "->", SyntaxKind::Dot => ".",
+        SyntaxKind::KwDo => "do", SyntaxKind::KwEnd => "end", SyntaxKind::KwIn => "in",
+        SyntaxKind::KwOf => "of", SyntaxKind::KwElse => "else",
+        SyntaxKind::Ident => return "a name".to_string(),
+        other => return format!("{other:?}"),
+    };
+    format!("`{text}`")
 }
 
 fn is_assign_op(kind: SyntaxKind) -> bool {
@@ -197,7 +249,7 @@ impl<'s, 'c> Parser<'s, 'c> {
             let span = self.current_span();
             self.errors.push(ParseError {
                 span,
-                message: format!("expected {kind:?}"),
+                message: format!("expected {}, found {}", describe(kind), self.found().replace("end of input", "the end of the input")),
             });
         }
     }
@@ -213,8 +265,12 @@ impl<'s, 'c> Parser<'s, 'c> {
     }
 
     fn at_end(&self) -> bool {
-        // True when no non-trivia tokens remain.
-        self.current() == SyntaxKind::Error
+        // True when no non-trivia tokens remain. Not `current() == Error`: a
+        // character the lexer can't read is an Error token too, and treating
+        // it as the end silently dropped the rest of the program.
+        !self.tokens[self.pos.min(self.tokens.len())..]
+            .iter()
+            .any(|t| !SyntaxKind::from(t.kind).is_trivia())
     }
 
     /// Start a new composite node.
@@ -272,7 +328,9 @@ impl<'s, 'c> Parser<'s, 'c> {
     /// Newlines are whitespace — expressions are just parsed sequentially.
     fn parse_expr_list(&mut self, stop: &[SyntaxKind]) {
         while !self.at_end() && !stop.contains(&self.current()) {
+            let before = self.pos;
             self.parse_expr();
+            self.ensure_progress(before);
         }
     }
 
@@ -442,9 +500,14 @@ impl<'s, 'c> Parser<'s, 'c> {
                 let span = self.current_span();
                 self.errors.push(ParseError {
                     span,
-                    message: format!("unexpected token {:?}", self.current()),
+                    message: format!("unexpected {}", self.found()),
                 });
-                if !self.at_end() {
+                // Leave a closing bracket to the list it closes, so one missing
+                // value doesn't swallow the rest of the file. A loop that can't
+                // use it skips it (ensure_progress).
+                let closer = matches!(self.current(),
+                    SyntaxKind::RParen | SyntaxKind::RBracket | SyntaxKind::RBrace);
+                if !self.at_end() && !closer {
                     self.start_node(SyntaxKind::Error);
                     self.bump();
                     self.finish_node();
@@ -455,6 +518,28 @@ impl<'s, 'c> Parser<'s, 'c> {
 
 
     // ── Type and extern declarations ───────────────────────────────
+
+    /// A loop over items must consume something on each pass. If an item
+    /// consumed nothing, skip the token it stopped at, so the loop can't spin;
+    /// report it unless an error was reported there already.
+    fn ensure_progress(&mut self, before: usize) {
+        if self.pos != before || self.at_end() { return; }
+        let span = self.current_span();
+        if self.errors.last().map_or(true, |e| e.span.start != span.start) {
+            self.errors.push(ParseError { span, message: format!("unexpected {}", self.found()) });
+        }
+        self.start_node(SyntaxKind::Error);
+        self.bump();
+        self.finish_node();
+    }
+
+    /// The current token as an error message shows it.
+    fn found(&self) -> String {
+        match self.current_text() {
+            "" => "end of input".to_string(),
+            text => format!("`{text}`"),
+        }
+    }
 
     fn current_text(&self) -> &str {
         let mut pos = self.pos;
@@ -564,7 +649,7 @@ impl<'s, 'c> Parser<'s, 'c> {
                 let span = self.current_span();
                 self.errors.push(ParseError {
                     span,
-                    message: "expected type expression".into(),
+                    message: format!("expected a type, found {}", self.found()),
                 });
             }
         }
@@ -586,8 +671,10 @@ impl<'s, 'c> Parser<'s, 'c> {
         self.start_node(SyntaxKind::TypeObject);
         self.bump(); // {
         while self.current() != SyntaxKind::RBrace && !self.at_end() {
+            let before = self.pos;
             self.parse_type_pair();
             self.eat(SyntaxKind::Comma);
+            self.ensure_progress(before);
         }
         self.expect(SyntaxKind::RBrace);
         self.finish_node();
@@ -795,7 +882,9 @@ impl<'s, 'c> Parser<'s, 'c> {
             if self.current() == closer || self.at_end() { break; }
             self.eat(SyntaxKind::Comma);
             if self.current() == closer { break; }
+            let before = self.pos;
             self.parse_maybe_spread(&mut parse_item);
+            self.ensure_progress(before);
         }
         self.start_node_at(cp, list_kind);
         self.expect(closer);
@@ -910,7 +999,9 @@ impl<'s, 'c> Parser<'s, 'c> {
         while !self.at_end() && self.current() != closer {
             self.eat(SyntaxKind::Comma);
             if self.current() == closer { break; }
+            let before = self.pos;
             parse_item(self);
+            self.ensure_progress(before);
         }
     }
 }
@@ -925,6 +1016,47 @@ mod tests {
         let tokens = lexer::lex(source);
         let (green, errors) = parse(source, &tokens);
         (SyntaxNode::new_root(green), errors)
+    }
+
+    #[test]
+    fn unreadable_character_is_an_error_not_the_end() {
+        let (tree, errors) = parse_str("a = 1\n\\\nb = 2");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].message.contains("unexpected `\\`"), "{errors:?}");
+        assert!(tree.text().to_string().contains("b = 2"));
+        let assigns = tree.descendants().filter(|n| n.kind() == SyntaxKind::AssignExpr).count();
+        assert_eq!(assigns, 2, "the statement after the bad character is still parsed");
+    }
+
+    #[test]
+    fn missing_colon_does_not_swallow_the_rest() {
+        let (_, errors) = parse_str("x = {ok: false, error}\ny = 1\nz = [1, 2]");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].message, "expected `:`, found `}`");
+    }
+
+    #[test]
+    fn malformed_type_object_does_not_hang() {
+        let (_, errors) = parse_str("type T = {a: 1}");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].message, "expected a type, found `1`");
+    }
+
+    #[test]
+    fn assignment_targets() {
+        for ok in ["x = 1", "a.b = 1", "a.(k) = 1", "a.b.c += 1", "x: int = 1", "old = x := 2",
+                   "res.headers.content-type = \"x\"", "extern db.get(key: str) -> str | none", "extern mut status: int"] {
+            assert_no_errors(ok);
+        }
+        let (_, errors) = parse_str("snippet-1 = 5");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("a hyphen must be followed by a letter"), "{errors:?}");
+        assert_eq!(errors[0].span, 0..9);
+        for bad in ["1 = 2", "f(x) = 1", "a + b = 1", "\"s\" = 1"] {
+            let (_, errors) = parse_str(bad);
+            assert_eq!(errors.len(), 1, "{bad}: {errors:?}");
+            assert!(errors[0].message.starts_with("cannot assign to"), "{bad}: {errors:?}");
+        }
     }
 
     fn assert_no_errors(source: &str) -> SyntaxNode {

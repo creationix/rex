@@ -5,21 +5,20 @@ use wasm_bindgen::prelude::*;
 /// Pass an empty string for `rexd_source` to skip type checking.
 #[wasm_bindgen]
 pub fn check(source: &str, rexd_source: &str) -> Result<JsValue, JsValue> {
-    let tokens = rex_core::lexer::lex(source);
-    let (_, parse_errors) = rex_core::parser::parse(source, &tokens);
+    let mut diagnostics: Vec<DiagnosticJs> = Vec::new();
 
-    let mut diagnostics: Vec<DiagnosticJs> = parse_errors
-        .iter()
-        .map(|e| DiagnosticJs {
-            message: e.message.clone(),
+    if rexd_source.is_empty() {
+        // No domain: parse errors only
+        let tokens = rex_core::lexer::lex(source);
+        let (_, parse_errors) = rex_core::parser::parse(source, &tokens);
+        diagnostics.extend(parse_errors.into_iter().map(|e| DiagnosticJs {
+            message: e.message,
             start: e.span.start,
             end: e.span.end,
             severity: "error".to_string(),
-        })
-        .collect();
-
-    // Run type checker if domain source is provided
-    if !rexd_source.is_empty() {
+        }));
+    } else {
+        // The type checker reports parse errors first
         let schema = rex_core::typecheck::parse_rexd(rexd_source);
         let type_diags = rex_core::typecheck::check_source(source, &schema);
         for d in type_diags {
@@ -38,15 +37,27 @@ pub fn check(source: &str, rexd_source: &str) -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(&diagnostics).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
-/// Compile a Rex source string to REXC bytecode, returned as a hex string.
+/// Compile a Rex source string to REXC bytecode. Throws `line:col: message` if it doesn't parse.
 /// Pass an empty string for `rexd_source` to compile without domain-aware rewriting.
 #[wasm_bindgen]
 pub fn compile(source: &str, rexd_source: &str) -> Result<String, JsValue> {
-    if rexd_source.is_empty() {
-        Ok(rex_core::compile(source))
+    try_compile(source, rexd_source).map_err(|message| JsValue::from_str(&message))
+}
+
+/// The bytecode, or the first parse error as `line:col: message`.
+fn try_compile(source: &str, rexd_source: &str) -> Result<String, String> {
+    let compiled = if rexd_source.is_empty() {
+        rex_core::try_compile(source)
     } else {
-        Ok(rex_core::compile_with_domain(source, rexd_source))
-    }
+        rex_core::try_compile_with_domain(source, rexd_source)
+    };
+    compiled.map_err(|errors| {
+        let e = &errors[0];
+        let before = &source[..e.span.start.min(source.len())];
+        let line = before.matches('\n').count() + 1;
+        let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+        format!("{line}:{col}: {}", e.message)
+    })
 }
 
 /// Parse a Rex source string and return the AST as a JSON string.
@@ -79,10 +90,12 @@ pub fn parse(source: &str) -> Result<JsValue, JsValue> {
 /// Pass an empty string for `rexd_source` to run without a domain, and 0 for `gas` for no limit.
 #[wasm_bindgen(js_name = "run")]
 pub fn eval(source: &str, rexd_source: &str, gas: u64) -> Result<JsValue, JsValue> {
-    let bytecode = if rexd_source.is_empty() {
-        rex_core::compile(source)
-    } else {
-        rex_core::compile_with_domain(source, rexd_source)
+    let bytecode = match try_compile(source, rexd_source) {
+        Ok(bytecode) => bytecode,
+        Err(error) => {
+            let result = EvalResult { bytecode: String::new(), value: None, gas: None, error: Some(error) };
+            return serde_wasm_bindgen::to_value(&result).map_err(|e| JsValue::from_str(&e.to_string()));
+        }
     };
     let mut ctx = rex_core::interpret::Context::default();
     ctx.gas_limit = gas;

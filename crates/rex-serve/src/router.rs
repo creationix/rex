@@ -88,10 +88,7 @@ impl RouteTable {
                     if name.ends_with(".rex") && path.is_file() {
                         let channel = name.trim_end_matches(".rex").to_string();
                         let source = std::fs::read_to_string(&path).unwrap_or_default();
-                        let bytecode = match domain {
-                Some(d) => rex_core::compile_with_domain(&source, d),
-                None => rex_core::compile(&source),
-            };
+                        let bytecode = compile_file(&path, &source, domain, Broken::DropMessages);
                         tracing::info!("  ws transform: {channel} ← {}", path.display());
                         ws_transforms.insert(channel, bytecode);
                     }
@@ -190,10 +187,7 @@ fn scan_directory(
         if name == "_middleware.rex" {
             // Middleware
             let source = std::fs::read_to_string(&path).unwrap_or_default();
-            let bytecode = match domain {
-                Some(d) => rex_core::compile_with_domain(&source, d),
-                None => rex_core::compile(&source),
-            };
+            let bytecode = compile_file(&path, &source, domain, Broken::Answer500);
             let rel = dir.strip_prefix(base).unwrap_or(Path::new(""));
             let prefix = if rel.as_os_str().is_empty() {
                 "/".to_string()
@@ -218,10 +212,7 @@ fn scan_directory(
         if name.ends_with(".rex") {
             // Route handler
             let source = std::fs::read_to_string(&path).unwrap_or_default();
-            let bytecode = match domain {
-                Some(d) => rex_core::compile_with_domain(&source, d),
-                None => rex_core::compile(&source),
-            };
+            let bytecode = compile_file(&path, &source, domain, Broken::Answer500);
             let segments = path_to_segments(base, &path);
             let specificity = compute_specificity(&segments);
             routes.push(CompiledRoute {
@@ -247,6 +238,47 @@ fn scan_directory(
 }
 
 /// Convert a filesystem path to URL segments.
+/// What a file that doesn't parse does instead of running.
+enum Broken {
+    /// A handler or middleware answers 500, naming the first parse error.
+    Answer500,
+    /// A WebSocket transform drops every message.
+    DropMessages,
+}
+
+/// Compile a route, middleware or transform. A file with parse errors never runs
+/// what parsed: it is replaced by a program that fails visibly, and the errors are logged.
+fn compile_file(path: &Path, source: &str, domain: Option<&str>, broken: Broken) -> String {
+    let compiled = match domain {
+        Some(d) => rex_core::try_compile_with_domain(source, d),
+        None => rex_core::try_compile(source),
+    };
+    let errors = match compiled {
+        Ok(bytecode) => return bytecode,
+        Err(errors) => errors,
+    };
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // With a domain, the type check logs every parse error already.
+    for e in errors.iter().filter(|_| domain.is_none()) {
+        let line = source[..e.span.start.min(source.len())].matches('\n').count() + 1;
+        tracing::error!("{}:{}: {}", path.display(), line, e.message);
+    }
+    let first = &errors[0];
+    let line = source[..first.span.start.min(source.len())].matches('\n').count() + 1;
+    let detail = format!("{name}:{line}: {}", first.message);
+    match broken {
+        Broken::Answer500 => {
+            tracing::error!("{}: doesn't parse, so it answers 500 until it's fixed", path.display());
+            let detail = serde_json::to_string(&detail).unwrap_or_default();
+            rex_core::compile(&format!("res.status = 500\nreturn {{ok: false, error: \"parse_error\", detail: {detail}}}"))
+        }
+        Broken::DropMessages => {
+            tracing::error!("{}: doesn't parse, so its channel drops every message until it's fixed", path.display());
+            rex_core::compile("none")
+        }
+    }
+}
+
 fn path_to_segments(base: &Path, file: &Path) -> Vec<Segment> {
     let rel = file.strip_prefix(base).unwrap_or(file);
     let stem = rel.with_extension(""); // strip .rex

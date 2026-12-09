@@ -900,8 +900,13 @@ fn interpret_type_object(node: &SyntaxNode) -> Type {
             // Find colon
             let colon_idx = pair_children.iter().position(|c| as_token_kind(c) == Some(SyntaxKind::Colon));
             if let Some(ci) = colon_idx {
-                let key_parts = &pair_children[..ci];
+                let mut key_parts = &pair_children[..ci];
                 let val_parts = &pair_children[ci + 1..];
+                // `mut key: T` — mutability is read by extract_mutable_fields_from_cst;
+                // the key itself is what follows `mut`.
+                if key_parts.len() > 1 && as_token_text(&key_parts[0]) == Some("mut") {
+                    key_parts = &key_parts[1..];
+                }
 
                 // Check if key is `*` (wildcard)
                 let is_wildcard = key_parts.len() == 1
@@ -1098,20 +1103,35 @@ pub struct Diagnostic {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DiagnosticKind {
     Error,
     Warning,
 }
 
-/// Type-check a Rex source file against a domain schema.
+impl TypeEnv<'_> {
+    /// Some expressions are inferred more than once (a method call infers its
+    /// target on several paths), so the same diagnostic can be found again.
+    fn dedup_diagnostics(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        self.diagnostics.retain(|d| seen.insert((d.span.clone(), d.kind, d.message.clone())));
+    }
+}
+
+/// Type-check a Rex source file against a domain schema. Parse errors come first.
 pub fn check_source(source: &str, schema: &DomainSchema) -> Vec<Diagnostic> {
     let tokens = crate::lexer::lex(source);
-    let (green, _errors) = crate::parser::parse(source, &tokens);
+    let (green, parse_errors) = crate::parser::parse(source, &tokens);
     let root = SyntaxNode::new_root(green);
     let mut env = TypeEnv::new(schema);
+    env.diagnostics.extend(parse_errors.into_iter().map(|e| Diagnostic {
+        kind: DiagnosticKind::Error,
+        span: e.span,
+        message: e.message,
+    }));
     env.infer_program(&root);
     env.check_unused_vars();
+    env.dedup_diagnostics();
     env.diagnostics
 }
 
@@ -1126,11 +1146,17 @@ pub fn check_source_with_types(
     HashMap<String, Type>,
 ) {
     let tokens = crate::lexer::lex(source);
-    let (green, _errors) = crate::parser::parse(source, &tokens);
+    let (green, parse_errors) = crate::parser::parse(source, &tokens);
     let root = SyntaxNode::new_root(green);
     let mut env = TypeEnv::new(schema);
+    env.diagnostics.extend(parse_errors.into_iter().map(|e| Diagnostic {
+        kind: DiagnosticKind::Error,
+        span: e.span,
+        message: e.message,
+    }));
     env.infer_program(&root);
     env.check_unused_vars();
+    env.dedup_diagnostics();
     let inline_aliases: HashMap<String, Type> = env
         .inline_aliases
         .iter()
@@ -1709,6 +1735,10 @@ impl<'a> TypeEnv<'a> {
                 self.check_mutability(&name, Self::span_of(node));
             }
 
+            if matches!(op, Some(SyntaxKind::Eq | SyntaxKind::ColonEq)) {
+                self.check_declared_write(&name, &rhs_type, Self::span_of(node));
+            }
+
             match op {
                 Some(SyntaxKind::Eq) => {
                     // Track assignment for unused variable detection
@@ -1740,6 +1770,7 @@ impl<'a> TypeEnv<'a> {
                         &rhs_type,
                         &Self::span_of(node),
                     );
+                    self.check_declared_write(&name, &result, Self::span_of(node));
                     self.set_var(&name, result.clone());
                     if let Some(range) = self.assign_lhs_ident_span(&children[..op_idx]) {
                         self.span_types.push((range, result.clone()));
@@ -2200,6 +2231,51 @@ impl<'a> TypeEnv<'a> {
                 ));
             }
         }
+    }
+
+    /// A write to a `mut` extern, or to a field of an extern, must fit the
+    /// type the domain declares for it. A plain name that isn't `mut` is left
+    /// alone: assigning it makes a local variable.
+    fn check_declared_write(&mut self, name: &str, value: &Type, span: std::ops::Range<usize>) {
+        let Some(declared) = self.declared_write_type(name) else { return };
+        let value = self.resolve_type(value);
+        if !value.is_assignable_to(&declared) {
+            self.error(span, format!(
+                "type {} is not assignable to {}, the type of '{name}'",
+                value.display(), declared.display()
+            ));
+        }
+    }
+
+    /// The declared type a write to `name` (`status`, `res.status`) must fit,
+    /// if the domain declares one. Intersections are skipped: the checker
+    /// can't yet tell what a value of `str & [str]` may be.
+    fn declared_write_type(&self, name: &str) -> Option<Type> {
+        let mut parts = name.split('.');
+        let entry = self.schema.globals.get(parts.next()?)?;
+        if !name.contains('.') && !entry.mutable { return None; }
+        let mut ty = self.resolve_type(&entry.ty);
+        for part in parts {
+            ty = match ty {
+                Type::Object { fields, wildcard } => fields.into_iter()
+                    .find(|(k, _)| k == part)
+                    .map(|(_, t)| t)
+                    .or_else(|| wildcard.map(|w| *w))?,
+                _ => return None,
+            };
+            ty = self.resolve_type(&ty);
+        }
+        fn has_intersection(t: &Type) -> bool {
+            match t {
+                Type::Intersection(_) => true,
+                Type::Union(ts) => ts.iter().any(has_intersection),
+                Type::Array(t) => has_intersection(t),
+                Type::Object { fields, wildcard } => fields.iter().any(|(_, t)| has_intersection(t))
+                    || wildcard.as_deref().is_some_and(has_intersection),
+                _ => false,
+            }
+        }
+        (!has_intersection(&ty)).then_some(ty)
     }
 
     /// Check if a field path on a global is mutable.
@@ -3332,6 +3408,44 @@ impl PropertyResult {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mut_fields_keep_their_names() {
+        let schema = parse_rexd("extern res: {\n  mut status: int\n  mut headers: {mut *: str}\n}");
+        let ty = &schema.globals["res"].ty;
+        let Type::Object { fields, .. } = ty else { panic!("{ty:?}") };
+        assert_eq!(fields.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["status", "headers"]);
+        assert!(matches!(&fields[1].1, Type::Object { wildcard: Some(_), .. }), "{ty:?}");
+    }
+
+    #[test]
+    fn writes_to_externs_fit_their_declared_types() {
+        let schema = parse_rexd("extern mut status: int\nextern res: {\n  mut status: int\n  mut headers: {mut *: str}\n}\nextern body: str");
+        let errors = |src: &str| check_source(src, &schema).into_iter()
+            .filter(|d| d.kind == DiagnosticKind::Error).map(|d| d.message).collect::<Vec<_>>();
+        assert!(errors("status = 401").is_empty());
+        assert!(errors("res.status = 404\nres.headers.x = \"y\"").is_empty());
+        assert!(errors("body = 1").is_empty(), "a plain name that isn't mut makes a local");
+        assert_eq!(errors("status = \"401\""), ["type str is not assignable to int, the type of 'status'"]);
+        assert_eq!(errors("res.status = \"ok\""), ["type str is not assignable to int, the type of 'res.status'"]);
+        assert_eq!(errors("res.headers.x = 1"), ["type int is not assignable to str, the type of 'res.headers.x'"]);
+    }
+
+    #[test]
+    fn method_call_on_undefined_variable_reported_once() {
+        let schema = parse_rexd("extern x: int");
+        let diags = check_source("nope.thing(1)", &schema);
+        let undefined = diags.iter().filter(|d| d.message == "undefined variable 'nope'").count();
+        assert_eq!(undefined, 1, "{diags:?}");
+    }
+
+    #[test]
+    fn parse_errors_are_reported_first() {
+        let schema = parse_rexd("");
+        let diags = check_source("x = {ok: true\n", &schema);
+        assert_eq!(diags[0].kind, DiagnosticKind::Error);
+        assert!(diags[0].message.starts_with("expected `}`"), "{diags:?}");
+    }
+
     use super::*;
 
     #[test]

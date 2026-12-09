@@ -13,18 +13,7 @@ pub fn compute_diagnostics_with_types(
 ) {
     let mut diagnostics = Vec::new();
 
-    let tokens = rex_core::lexer::lex(source);
-    let (_, parse_errors) = rex_core::parser::parse(source, &tokens);
-    for e in &parse_errors {
-        diagnostics.push(Diagnostic {
-            range: span_to_range(source, e.span.start, e.span.end),
-            severity: Some(DiagnosticSeverity::ERROR),
-            source: Some("rex".to_string()),
-            message: e.message.clone(),
-            ..Default::default()
-        });
-    }
-
+    // The type checker reports parse errors first.
     let (type_diags, span_types, inline_fns, inline_aliases) = typecheck::check_source_with_types(source, schema);
     for d in &type_diags {
         let severity = match d.kind {

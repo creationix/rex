@@ -102,21 +102,8 @@ fn tool_check(args: &Value, default_schema: &DomainSchema) -> Value {
         None => default_schema.clone(),
     };
 
-    // Parse errors
-    let tokens = rex_core::lexer::lex(source);
-    let (_, parse_errors) = rex_core::parser::parse(source, &tokens);
-
+    // The type checker reports parse errors first.
     let mut diagnostics = Vec::new();
-    for e in &parse_errors {
-        diagnostics.push(json!({
-            "message": e.message,
-            "start": e.span.start,
-            "end": e.span.end,
-            "severity": "error"
-        }));
-    }
-
-    // Type-check errors
     let type_diags = typecheck::check_source(source, &schema);
     for d in &type_diags {
         diagnostics.push(json!({

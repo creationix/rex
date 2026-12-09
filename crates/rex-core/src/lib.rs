@@ -29,6 +29,25 @@ pub fn compile(source: &str) -> String {
     bytecode::encode_dedup(&value)
 }
 
+/// Compile Rex source to REXC bytecode, or return its parse errors.
+/// [`compile`] compiles whatever parsed; use this where a broken program must not run.
+pub fn try_compile(source: &str) -> Result<String, Vec<parser::ParseError>> {
+    check_parse(source)?;
+    Ok(compile(source))
+}
+
+/// [`compile_with_domain`], or the source's parse errors.
+pub fn try_compile_with_domain(source: &str, domain: &str) -> Result<String, Vec<parser::ParseError>> {
+    check_parse(source)?;
+    Ok(compile_with_domain(source, domain))
+}
+
+fn check_parse(source: &str) -> Result<(), Vec<parser::ParseError>> {
+    let tokens = lexer::lex(source);
+    let (_, errors) = parser::parse(source, &tokens);
+    if errors.is_empty() { Ok(()) } else { Err(errors) }
+}
+
 /// Compile Rex source to REXC bytecode without pointer deduplication.
 pub fn compile_no_dedup(source: &str) -> String {
     let tokens = lexer::lex(source);
@@ -207,6 +226,14 @@ fn rewrite_shortcodes(value: &mut bytecode::Value, map: &std::collections::HashM
 /// Preserves comments, type annotations, extern declarations, and dynamic navigation.
 pub fn format(source: &str) -> String {
     format::format(source)
+}
+
+/// [`format`], or the source's parse errors. The formatter works on what
+/// parsed, so a source that doesn't parse could lose text: callers that
+/// rewrite a file use this.
+pub fn try_format(source: &str) -> Result<String, Vec<parser::ParseError>> {
+    check_parse(source)?;
+    Ok(format::format(source))
 }
 
 /// Encode a JSON/data value to RX bytecode with deduplication.

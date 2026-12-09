@@ -294,15 +294,17 @@ fn cmd_compile(
     domain: Option<PathBuf>,
     time: bool,
 ) -> io::Result<()> {
+    let name = input.as_ref().map_or("<stdin>".into(), |p| p.display().to_string());
     let source = read_input(input)?;
     let t = Instant::now();
-    let bytecode = match domain {
+    let compiled = match domain {
         Some(path) => {
             let domain_src = std::fs::read_to_string(&path)?;
-            rex_core::compile_with_domain(&source, &domain_src)
+            rex_core::try_compile_with_domain(&source, &domain_src)
         }
-        None => rex_core::compile(&source),
+        None => rex_core::try_compile(&source),
     };
+    let bytecode = exit_on_parse_errors(&name, &source, compiled);
     let elapsed = t.elapsed();
 
     if time {
@@ -316,9 +318,11 @@ fn cmd_format(
     output: Option<PathBuf>,
     time: bool,
 ) -> io::Result<()> {
+    let name = input.as_ref().map_or("<stdin>".into(), |p| p.display().to_string());
     let source = read_input(input)?;
     let t = Instant::now();
-    let formatted = rex_core::format(&source);
+    // A file that doesn't parse is left as it is
+    let formatted = exit_on_parse_errors(&name, &source, rex_core::try_format(&source));
     let elapsed = t.elapsed();
 
     if time {
@@ -333,11 +337,18 @@ fn cmd_format_md(input: PathBuf) -> io::Result<()> {
     let mut in_rex = false;
     let mut rex_body = String::new();
 
-    for line in content.lines() {
+    for (n, line) in content.lines().enumerate() {
         if in_rex {
             if line.starts_with("```") {
-                // Format and emit the accumulated rex block
-                let formatted = rex_core::format(&rex_body);
+                // Format and emit the accumulated rex block; one that doesn't parse is kept as it is
+                let formatted = match rex_core::try_format(&rex_body) {
+                    Ok(formatted) => formatted,
+                    Err(errors) => {
+                        let start = n + 1 - rex_body.lines().count();
+                        eprintln!("{}:{start}: {} block left as it is: {}", input.display(), yellow("warning:"), errors[0].message);
+                        rex_body.clone()
+                    }
+                };
                 out.push_str(formatted.trim_end());
                 out.push('\n');
                 rex_body.clear();
@@ -458,13 +469,18 @@ fn cmd_run(
     let t = Instant::now();
 
     // Compile with or without domain
-    let bytecode = match &domain {
+    let name = match (&expr, &input) {
+        (Some(_), _) => "<expr>".to_string(),
+        (None, p) => p.as_ref().map_or("<stdin>".into(), |p| p.display().to_string()),
+    };
+    let compiled = match &domain {
         Some(d) => {
             let domain_src = std::fs::read_to_string(d)?;
-            rex_core::compile_with_domain(&source, &domain_src)
+            rex_core::try_compile_with_domain(&source, &domain_src)
         }
-        None => rex_core::compile(&source),
+        None => rex_core::try_compile(&source),
     };
+    let bytecode = exit_on_parse_errors(&name, &source, compiled);
 
     let mut ctx = rex_core::interpret::Context::default();
     ctx.gas_limit = gas;
@@ -585,7 +601,15 @@ fn cmd_repl(gas: u64) -> io::Result<()> {
             continue;
         }
 
-        let bytecode = rex_core::compile(line);
+        let bytecode = match rex_core::try_compile(line) {
+            Ok(bytecode) => bytecode,
+            Err(errors) => {
+                for e in &errors {
+                    eprintln!("{} {} (column {})", red("error:"), e.message, e.span.start + 1);
+                }
+                continue;
+            }
+        };
         let mut ctx = rex_core::interpret::Context::default();
         ctx.gas_limit = gas;
         ctx.opcodes.insert("P".into(), op_print as fn(&[rex_core::heap::Value], &mut rex_core::heap::Heap) -> Result<rex_core::heap::Value, rex_core::interpret::RexError>);
@@ -1090,6 +1114,21 @@ fn collect_rex_files(dir: &std::path::Path) -> Vec<PathBuf> {
     }
     files.sort();
     files
+}
+
+/// The bytecode, or print each parse error as `rex check` does and exit 1:
+/// a program that doesn't parse is never run or written out.
+fn exit_on_parse_errors(name: &str, source: &str, compiled: Result<String, Vec<rex_core::parser::ParseError>>) -> String {
+    match compiled {
+        Ok(bytecode) => bytecode,
+        Err(errors) => {
+            for e in &errors {
+                let (line, col) = offset_to_line_col(source, e.span.start);
+                eprintln!("{name}:{line}:{col}: {} {}", red("error:"), e.message);
+            }
+            std::process::exit(1);
+        }
+    }
 }
 
 /// Convert a byte offset to a (line, col) pair (1-indexed).

@@ -781,7 +781,8 @@ fn handle_format(
     params: lsp_types::DocumentFormattingParams,
 ) -> Option<Vec<lsp_types::TextEdit>> {
     let source = state.documents.get(&params.text_document.uri)?;
-    let formatted = rex_core::format(source);
+    // Make no edits to a document that doesn't parse: its errors are shown already
+    let formatted = rex_core::try_format(source).ok()?;
     if formatted == *source {
         return Some(vec![]);
     }
