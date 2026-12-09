@@ -39,6 +39,7 @@
 .editor textarea:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
 .editor textarea::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); color: transparent; }
 .diags { list-style: none; margin: 0; padding: 0.2rem 1.3rem 0.9rem; font: 0.76rem/1.5 var(--mono); }
+.stale { opacity: 0.4; transition: opacity 0.2s; }
 .diags .error { color: var(--s-error); }
 .diags .warning { color: var(--s-warning); }
 .requests { display: flex; gap: 0.3rem; flex-wrap: wrap; }
@@ -528,9 +529,14 @@ try {
     return `${before.length}:${before.at(-1).length + 1}`
   }
   function update() {
-    const compiled = rex.compile(source, domain)
-    rexc.innerHTML = encoded(compiled, false)
-    size.textContent = new TextEncoder().encode(compiled).length
+    // A source that doesn't parse doesn't compile: keep the last REXC, dimmed
+    let compiled = null
+    try { compiled = rex.compile(source, domain) } catch {}
+    rexc.parentElement.classList.toggle("stale", compiled === null)
+    if (compiled !== null) {
+      rexc.innerHTML = encoded(compiled, false)
+      size.textContent = new TextEncoder().encode(compiled).length
+    }
     const found = rex.check(source, domain)
     diags.replaceChildren(...found.map((d) => {
       const li = document.createElement("li")
@@ -539,7 +545,9 @@ try {
       return li
     }))
     diags.hidden = found.length === 0
-    const run = rex.run(`${request.inputs}\n${source}`, domain, 1_000_000n)
+    const run = compiled === null
+      ? { error: "it doesn't parse, so it doesn't run: see the errors above" }
+      : rex.run(`${request.inputs}\n${source}`, domain, 1_000_000n)
     result.textContent = run.error ? `error: ${run.error}` : run.value
     result.className = run.error ? "language-errors" : "language-rex"
     highlight(result.parentElement)

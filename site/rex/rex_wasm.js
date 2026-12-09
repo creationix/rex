@@ -27,7 +27,7 @@ export function check(source, rexd_source) {
 }
 
 /**
- * Compile a Rex source string to REXC bytecode, returned as a hex string.
+ * Compile a Rex source string to REXC bytecode. Throws `line:col: message` if it doesn't parse.
  * Pass an empty string for `rexd_source` to compile without domain-aware rewriting.
  * @param {string} source
  * @param {string} rexd_source
