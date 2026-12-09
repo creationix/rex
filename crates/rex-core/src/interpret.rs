@@ -920,11 +920,16 @@ impl<'a> Interpreter<'a> {
         let mut target = callee;
         for arg in &args {
             let prop = self.read_property(target, *arg)?;
-            // If navigation resolved to a method opcode, stash the target
-            // for the outer eval_call to pick up
+            // If navigation resolved to a built-in method of an array or a
+            // string, stash the target as its receiver for the outer
+            // eval_call to pick up. An opcode from a host object, such as
+            // `db.get`, is a plain function of the namespace: it gets only
+            // the arguments it was called with.
             if let Some(s) = prop.as_str(&self.heap) {
                 if s.starts_with('%') {
-                    self.last_method_target = Some(target);
+                    if target.is_array() || target.is_string() {
+                        self.last_method_target = Some(target);
+                    }
                     return Ok(prop);
                 }
             }
@@ -1731,6 +1736,39 @@ mod tests {
         let bytecode = crate::compile(source);
         let result = run(&bytecode, Context::default()).unwrap();
         (result.value, result.heap)
+    }
+
+    /// A namespace like rex-serve's `db`: each name maps to a host opcode.
+    struct Namespace;
+
+    impl HostObject for Namespace {
+        fn get(&self, key: &str, heap: &mut Heap) -> Option<Value> {
+            (key == "echo").then(|| heap.intern_value("%ec"))
+        }
+        fn get_index(&self, _index: usize, _heap: &mut Heap) -> Option<Value> { None }
+        fn set(&mut self, _key: &str, _value: Value, _heap: &Heap) -> Result<(), RexError> { Ok(()) }
+        fn call(&mut self, _method: &str, _args: &[Value], _heap: &mut Heap) -> Result<Value, RexError> {
+            Ok(Value::NONE)
+        }
+    }
+
+    fn op_echo(args: &[Value], heap: &mut Heap) -> Result<Value, RexError> {
+        let parts: Vec<String> = args.iter()
+            .map(|v| v.as_str(heap).map_or_else(|| format!("<{}>", v.type_name(heap)), str::to_string))
+            .collect();
+        Ok(heap.intern_value(&parts.join(",")))
+    }
+
+    #[test]
+    fn host_namespace_opcode_gets_only_its_arguments() {
+        let mut ns = Namespace;
+        let mut ctx = Context::default();
+        ctx.vars.insert("ns".into(), Value::host(0));
+        ctx.host_objects.push(&mut ns);
+        ctx.opcodes.insert("ec".into(), op_echo);
+        let bytecode = crate::compile(r#"ns.echo("a", "b") + "|" + ["x"].join("-")"#);
+        let result = run(&bytecode, ctx).unwrap();
+        assert_eq!(result.value.as_str(&result.heap), Some("a,b|x"));
     }
 
     #[test]
