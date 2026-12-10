@@ -87,6 +87,13 @@ pub struct RunResult {
     pub gas: u64,
 }
 
+/// The opcodes the interpreter dispatches itself (`apply_opcode`). A host
+/// shortcode must not be one of them: host opcodes are looked up first.
+pub const BUILTIN_OPCODES: &[&str] = &["ad", "an", "ar", "bS", "bt", "cn", "dv", "eq", "ew", "ge", "gt", "ix", "jn", "lc", "le", "lt", "md", "ml", "ng", "nm", "nq", "nt", "ob", "or", "po", "pu", "rn", "rp", "sb", "sl", "sp", "st", "sw", "tm", "uc", "xr"];
+
+/// The refs the interpreter resolves itself (`resolve_ref`), before any host ref.
+pub const BUILTIN_REFS: &[&str] = &["t", "f", "n", "no", "nan", "inf", "nif"];
+
 // ── b64 ─────────────────────────────────────────────────────────────────
 
 fn b64_val(b: u8) -> Option<u8> {
@@ -503,11 +510,26 @@ impl<'a> Interpreter<'a> {
 
         // Schema pointer
         if self.peek_is_pointer() {
-            let first = self.eval()?;
-            if first.is_object() {
-                // Pointer resolved to an object → schema-shared object
-                let keys: Vec<u32> = self.heap.object_pairs(first)
-                    .iter().map(|&(k, _)| k).collect();
+            // Read the pointer manually to get the target position
+            let raw = self.read_raw();
+            let tag = self.read_byte(); // consume '^'
+            debug_assert_eq!(tag, b'^');
+            let delta = parse_uint(raw) as usize;
+            let target = self.pos + delta;
+
+            // Find the object opener at the target position, skipping any
+            // size prefix (b64 digits before the `{`).
+            let obj_start = {
+                let mut i = target;
+                while i < self.code.len() && is_b64(self.code[i]) { i += 1; }
+                i
+            };
+
+            if obj_start < self.code.len() && self.code[obj_start] == b'{' {
+                // Target is an object — scan its bytecode to extract keys
+                // without evaluating values (which may contain expressions
+                // that resolve to none and would be dropped).
+                let keys = self.scan_object_keys(obj_start + 1)?;
                 let mut pairs = Vec::new();
                 for &key in &keys {
                     let v = self.eval()?;
@@ -515,7 +537,15 @@ impl<'a> Interpreter<'a> {
                 }
                 self.read_byte(); // consume '}'
                 return Ok(self.heap.alloc_object(pairs));
-            } else if first.is_string() {
+            }
+
+            // Not an object target — evaluate normally
+            let save = self.pos;
+            self.pos = target;
+            let first = self.eval()?;
+            self.pos = save;
+
+            if first.is_string() {
                 // Pointer resolved to a string → deduped first key
                 let kid = first.string_id().unwrap();
                 let mut pairs = Vec::new();
@@ -986,6 +1016,20 @@ impl<'a> Interpreter<'a> {
             return Ok(Value::NONE);
         }
 
+        // Blob access
+        if self.heap.is_blob(target) {
+            if let Some(k) = key.as_str(&self.heap) {
+                if k == "size" {
+                    let data = self.heap.blob_data(target).unwrap();
+                    return Ok(Value::int(data.len() as i64));
+                }
+                if k == "slice" {
+                    return Ok(self.heap.intern_value("%bS"));
+                }
+            }
+            return Ok(Value::NONE);
+        }
+
         if let Some(idx) = target.host_id() {
             if key.is_string() {
                 let k = key.as_str(&self.heap).unwrap().to_string();
@@ -1036,6 +1080,14 @@ impl<'a> Interpreter<'a> {
                 self.write_property(target, last_key, val)?;
             }
 
+            Ok(val)
+        } else if tag == b'\'' {
+            // Ref assignment: 'name = value
+            self.read_byte();
+            let name = Self::raw_to_str(raw);
+            let kid = self.heap.intern(name);
+            let val = self.eval()?;
+            self.refs.insert(kid, val);
             Ok(val)
         } else if tag == b'^' {
             // Pointer to a place expression
@@ -1267,6 +1319,27 @@ impl<'a> Interpreter<'a> {
         }
     }
 
+    // ── Schema scanning ───────────────────────────────────────────
+
+    /// Scan an object's bytecode starting at `start` (just after the `{`)
+    /// to extract key names. Evaluates keys, skips values. Restores pos
+    /// when done.
+    fn scan_object_keys(&mut self, start: usize) -> Result<Vec<u32>, RexError> {
+        let save = self.pos;
+        self.pos = start;
+        let mut keys = Vec::new();
+        while self.peek() != b'}' && !self.at_end() {
+            // Evaluate the key
+            let k = self.eval()?;
+            let kid = self.heap.value_to_key(k);
+            keys.push(kid);
+            // Skip the value without evaluating
+            self.skip_value()?;
+        }
+        self.pos = save;
+        Ok(keys)
+    }
+
     // ── Skip ────────────────────────────────────────────────────────
 
     fn skip_value(&mut self) -> Result<(), RexError> {
@@ -1340,6 +1413,8 @@ impl<'a> Interpreter<'a> {
 
     // ── Opcodes ─────────────────────────────────────────────────────
 
+    /// Host opcodes are looked up first, so one of these names given to a host
+    /// function would replace the built-in everywhere: `le` is `<=`.
     fn apply_opcode(&mut self, name: &str, args: &[Value]) -> Result<Value, RexError> {
         if let Some(f) = self.opcodes.get(name) {
             return f(args, &mut self.heap);
@@ -1413,12 +1488,21 @@ impl<'a> Interpreter<'a> {
             "uc" => self.op_upper(args),
             "lc" => self.op_lower(args),
             "rp" => self.op_replace(args),
+            "bS" => self.op_blob_slice(args),
             _ => Ok(Value::NONE),
         }
     }
 
     fn op_add(&mut self, args: &[Value]) -> Result<Value, RexError> {
         if args.len() < 2 { return Ok(Value::NONE); }
+        // Blob concatenation
+        if self.heap.is_blob(args[0]) && self.heap.is_blob(args[1]) {
+            let a = self.heap.blob_data(args[0]).unwrap().to_vec();
+            let b = self.heap.blob_data(args[1]).unwrap().to_vec();
+            let mut result = a;
+            result.extend_from_slice(&b);
+            return Ok(self.heap.alloc_blob(result));
+        }
         // String concatenation
         if args[0].is_string() && args[1].is_string() {
             let a = args[0].as_str(&self.heap).unwrap().to_string();
@@ -1640,6 +1724,19 @@ impl<'a> Interpreter<'a> {
         Ok(self.heap.intern_value(&s.replacen(&from, &to, 1)))
     }
 
+    fn op_blob_slice(&mut self, args: &[Value]) -> Result<Value, RexError> {
+        if args.len() < 3 { return Ok(Value::NONE); }
+        let data = match self.heap.blob_data(args[0]) {
+            Some(d) => d.to_vec(),
+            None => return Ok(Value::NONE),
+        };
+        let start = args[1].as_i64().unwrap_or(0) as usize;
+        let end = args[2].as_i64().unwrap_or(data.len() as i64) as usize;
+        let start = start.min(data.len());
+        let end = end.min(data.len()).max(start);
+        Ok(self.heap.alloc_blob(data[start..end].to_vec()))
+    }
+
     fn op_bitwise(&self, args: &[Value], f: fn(i64, i64) -> i64) -> Result<Value, RexError> {
         if args.len() < 2 { return Ok(Value::NONE); }
         let a = args[0].as_i64()
@@ -1757,6 +1854,27 @@ mod tests {
             .map(|v| v.as_str(heap).map_or_else(|| format!("<{}>", v.type_name(heap)), str::to_string))
             .collect();
         Ok(heap.intern_value(&parts.join(",")))
+    }
+
+    #[test]
+    fn builtin_lists_match_the_dispatch() {
+        let source = include_str!("interpret.rs");
+        let names_in = |start: &str| {
+            let body = &source[source.find(start).unwrap()..];
+            let body = &body[..body.find("\n    }\n").unwrap()];
+            let mut names: Vec<&str> = body.lines()
+                .filter_map(|l| l.trim().strip_prefix('"')?.split_once("\" =>").map(|(n, _)| n))
+                .filter(|n| !n.is_empty())
+                .collect();
+            names.sort();
+            names
+        };
+        let mut opcodes = BUILTIN_OPCODES.to_vec();
+        opcodes.sort();
+        assert_eq!(names_in("fn apply_opcode("), opcodes);
+        let mut refs = BUILTIN_REFS.to_vec();
+        refs.sort();
+        assert_eq!(names_in("fn resolve_ref("), refs);
     }
 
     #[test]

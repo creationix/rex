@@ -18,5 +18,6 @@ unless key-valid do
 end
 key-valid
 
-/* Authenticated identity — available to downstream handlers */
+/* Authenticated identity, handed on to the handler */
+locals.api-key = api-key
 log.info(`authenticated: ${api-key}`)

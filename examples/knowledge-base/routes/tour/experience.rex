@@ -1,5 +1,5 @@
 /* Tour Stop 6: Developer Experience Report */
-res.headers.content-type = "text/html"
+res.headers.content-type = "text/html; charset=utf-8"
 layout = fs.read("routes/_layouts/page.html")
 unless layout do
   status = 500
@@ -57,7 +57,7 @@ fields all behave correctly without special-casing:</p>
 <code>delete</code>, <code>iter_*</code>) maps perfectly to HTTP concepts. Request headers
 became a HostObject with case-insensitive <code>get()</code>. Response headers became a
 mutable HostObject with <code>set()</code>. The interpreter handles property chains like
-<code>res.headers.content-type = "text/html"</code> by navigating through nested
+<code>res.headers.content-type = "text/html; charset=utf-8"</code> by navigating through nested
 host objects — no special HTTP-aware code needed in the interpreter.</p>
 
 <h3>Compact, self-contained programs</h3>
@@ -113,14 +113,28 @@ because the server manually chains <code>RunResult.vars</code> into the next pro
 context. This works, but it means the middleware can't define helper functions that
 handlers inherit.</p>
 
-<h3>Opcode namespace wiring</h3>
+<h3>Opcode namespace wiring (improved: explicit shortcodes)</h3>
 <p>The Rex compiler treats <code>time.uuid()</code> as a variable navigation:
-<code>$time.uuid</code>. But opcodes are registered as short codes like <code>%tu</code>.
-Bridging these required creating HostObject "namespace" objects that return opcode
-strings when navigated. So <code>$time</code> is a HostObject where
-<code>get("uuid")</code> returns <code>"%tu"</code>, which the interpreter then
-dispatches as an opcode call. It works, but it's a layer of indirection that the
-compiler could eliminate if it knew about domain functions.</p>
+<code>$time.uuid</code>. But opcodes are registered as short codes like <code>%Tu</code>.
+The original approach used HostObject "namespace" objects that return opcode strings
+when navigated — a layer of indirection the compiler can now eliminate.</p>
+<p>The <code>.rexd</code> file now supports <strong>explicit shortcode strings</strong>:
+<code>extern "Tu" time.uuid() -> str</code> tells the compiler to rewrite
+<code>time.uuid()</code> directly to <code>%Tu</code> at compile time. This bypasses
+the namespace indirection entirely. The shortcodes also apply to bindings —
+<code>extern "M" method: HttpMethod</code> compiles <code>method</code> to a
+read-only ref <code>^M</code> instead of a variable lookup. The trade-off is that
+the shortcode strings are manually maintained and must match the runtime's opcode
+registry — there's no auto-derivation, so a mismatch fails silently.</p>
+
+<h3>Keywords can't be method names</h3>
+<p>Rex reserves <code>delete</code> as a keyword (unary operator). This means
+<code>db.delete(key)</code> doesn't compile — the parser sees <code>delete</code> as
+the start of a delete expression, not a method name. The fix was renaming to
+<code>db.del(key)</code>. The parser does accept keywords after <code>.</code> in
+navigation, so <code>obj.delete</code> reads fine — but calling it as a function
+breaks because the call's compiled form doesn't match the shortcode rewrite pattern.
+Any host API that wants a method named after a keyword needs a workaround.</p>
 
 <h3>String concatenation for HTML (now solved)</h3>
 <p>Before template literals, building HTML meant lots of string concatenation with escaped quotes:</p>
@@ -158,10 +172,12 @@ This is the part of the DX that feels most polished.</p>
 <h2>Verdict</h2>
 <p>Rex's core language semantics — existence-based logic, unified navigation,
 type predicates, comprehensions — are genuinely well-suited for edge function
-scripting. The pain points are mostly in the toolchain (lazy eval, pointer dedup,
-namespace wiring) rather than in the language design itself. A production version
-would want the compiler to emit domain-aware bytecode that wires opcodes directly,
-and an interpreter mode that evaluates opcode arguments eagerly by default.</p>`
+scripting. Many early pain points (lazy eval, pointer dedup, namespace wiring)
+have been fixed or improved. The remaining friction is in lexical edge cases
+(keywords blocking method names, identifier-digit ambiguity) and the manual
+nature of shortcode maintenance. The type checker
+now catches real bugs — optional access without narrowing, unused variables from
+broken string escaping — which is a genuine improvement over untyped scripting.</p>`
 
 template.render(layout, {
   title: "DX Report"

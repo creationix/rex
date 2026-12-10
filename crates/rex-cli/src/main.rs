@@ -468,16 +468,44 @@ fn cmd_run(
 
     let t = Instant::now();
 
-    // Compile with or without domain
     let name = match (&expr, &input) {
         (Some(_), _) => "<expr>".to_string(),
         (None, p) => p.as_ref().map_or("<stdin>".into(), |p| p.display().to_string()),
     };
-    let compiled = match &domain {
-        Some(d) => {
-            let domain_src = std::fs::read_to_string(d)?;
-            rex_core::try_compile_with_domain(&source, &domain_src)
+
+    // Type-check before running: parse errors, undefined variables, type mismatches
+    let domain_src = match &domain {
+        Some(d) => Some(std::fs::read_to_string(d)?),
+        None => input.as_ref().and_then(|p| find_rexd(p)).and_then(|p| std::fs::read_to_string(p).ok()),
+    };
+    let mut schema = match &domain_src {
+        Some(src) => rex_core::typecheck::parse_rexd(src),
+        None => rex_core::typecheck::DomainSchema::default(),
+    };
+    // Trailing key=value arguments are plain variables the program may read and reassign
+    for arg in &args {
+        if let Some((key, _)) = arg.split_once('=') {
+            schema.globals.entry(key.to_string()).or_insert_with(|| rex_core::typecheck::GlobalEntry {
+                ty: rex_core::typecheck::Type::Some,
+                mutable: true,
+                mutable_fields: Vec::new(),
+                doc: None,
+            });
         }
+    }
+    let diags = rex_core::typecheck::check_source(&source, &schema);
+    let errors: Vec<_> = diags.iter().filter(|d| d.kind == rex_core::typecheck::DiagnosticKind::Error).collect();
+    if !errors.is_empty() {
+        for d in &errors {
+            let (line, col) = offset_to_line_col(&source, d.span.start);
+            eprintln!("{}:{}:{}: {} {}", name, line, col, red("error:"), d.message);
+        }
+        std::process::exit(1);
+    }
+
+    // Compile with or without domain
+    let compiled = match &domain_src {
+        Some(src) => rex_core::try_compile_with_domain(&source, src),
         None => rex_core::try_compile(&source),
     };
     let bytecode = exit_on_parse_errors(&name, &source, compiled);
@@ -654,6 +682,7 @@ fn write_value(w: &mut dyn std::io::Write, value: rex_core::heap::Value, heap: &
         match &heap.floats[id as usize] {
             FloatValue::Float(n) => { let _ = write!(w, "{}", yellow(&format!("{n}"))); }
             FloatValue::Decimal { sig, exp } => { let _ = write!(w, "{}", yellow(&format!("{sig}e{exp}"))); }
+            FloatValue::Blob(blob_id) => { let _ = write!(w, "{}", dim(&format!("<blob {} bytes>", heap.blobs[*blob_id].len()))); }
         }
         return;
     }
@@ -1025,6 +1054,24 @@ fn cmd_check(input: PathBuf, domain: Option<PathBuf>) -> io::Result<()> {
 
     for file in &files {
         let source = std::fs::read_to_string(file)?;
+
+        // Parse errors (same as LSP)
+        let tokens = rex_core::lexer::lex(&source);
+        let (_, parse_errors) = rex_core::parser::parse(&source, &tokens);
+        for e in &parse_errors {
+            let (line, col) = offset_to_line_col(&source, e.span.start);
+            eprintln!(
+                "{}:{}:{}: {} {}",
+                file.display(),
+                line,
+                col,
+                red("error:"),
+                e.message
+            );
+        }
+        total_errors += parse_errors.len();
+
+        // Type-check errors and warnings
         let diags = typecheck::check_source(&source, &schema);
 
         for d in &diags {

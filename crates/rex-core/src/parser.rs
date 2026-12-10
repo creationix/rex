@@ -575,7 +575,7 @@ impl<'s, 'c> Parser<'s, 'c> {
         self.bump(); // extern
         self.in_extern = true;
 
-        // Optional shortcode: extern "jp" ...
+        // Optional shortcode: extern "Jp" ...
         if self.current() == SyntaxKind::DoubleString || self.current() == SyntaxKind::SingleString {
             self.bump(); // shortcode string
         }
@@ -694,14 +694,16 @@ impl<'s, 'c> Parser<'s, 'c> {
     fn parse_type_pair(&mut self) {
         self.start_node(SyntaxKind::TypePair);
         // Optional `mut`
-        if self.current() == SyntaxKind::Ident && self.current_text() == "mut" {
+        if self.current() == SyntaxKind::Ident && self.current_text() == "mut"
+            && (matches!(self.nth(1), SyntaxKind::Ident | SyntaxKind::Star) || self.nth(1).is_keyword())
+        {
             self.bump();
         }
-        // Key: identifier or *
+        // Key: identifier, keyword, or *
         if self.current() == SyntaxKind::Star {
             self.bump(); // wildcard
-        } else if self.current() == SyntaxKind::Ident {
-            self.bump(); // field name
+        } else if self.current() == SyntaxKind::Ident || self.current().is_keyword() {
+            self.bump(); // field name (keywords like `type`, `end` are valid field names)
         }
         self.expect(SyntaxKind::Colon);
         self.parse_type_union(); // value type
@@ -924,14 +926,14 @@ impl<'s, 'c> Parser<'s, 'c> {
 
     fn parse_obj_key(&mut self) {
         match self.current() {
-            SyntaxKind::Ident => {
+            kind if kind == SyntaxKind::Ident || kind.is_keyword() => {
                 // Check for `mut` modifier: `mut fieldname: Type` or `mut *: Type`
                 if self.current_text() == "mut"
-                    && matches!(self.nth(1), SyntaxKind::Ident | SyntaxKind::Star) {
+                    && (matches!(self.nth(1), SyntaxKind::Ident | SyntaxKind::Star) || self.nth(1).is_keyword()) {
                     self.bump(); // mut (contextual modifier)
                     self.bump(); // field name or *
                 } else {
-                    self.bump(); // plain field name
+                    self.bump(); // plain field name (keywords like `type` are valid keys)
                 }
             }
             SyntaxKind::Star => {

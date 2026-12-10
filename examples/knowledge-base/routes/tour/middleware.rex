@@ -1,5 +1,5 @@
 /* Tour Stop 3: Middleware */
-res.headers.content-type = "text/html"
+res.headers.content-type = "text/html; charset=utf-8"
 layout = fs.read("routes/_layouts/page.html")
 unless layout do
   status = 500
@@ -41,8 +41,10 @@ This is how auth works:</p>
 <p>Try hitting the API without credentials: <code>curl http://localhost:4000/api/articles</code></p>
 
 <h2>Data Passing</h2>
-<p>Variables set by middleware persist into the handler. The API middleware sets
-<code>principal = api-key</code>, which downstream handlers can read.</p>
+<p>A middleware's variables stay its own. What it hands on goes in <code>locals</code>,
+which the middleware and handler after it can read: the API middleware sets
+<code>locals.api-key = api-key</code>. Declare its fields in the domain, such as
+<code>extern locals: {mut user: User | none}</code>, and every reader is checked against them.</p>
 
 <h2>View-Source: A Middleware Feature</h2>
 <p>The view-source tool is implemented entirely in the global middleware. Add

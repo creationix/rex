@@ -6,17 +6,17 @@ tags = []
 
 for i, value in inputs do
   when n = isNumber(value) do
-    tags.(i) = `number:${n}`
+    tags.push(`number:${n}`)
   else when s = isString(value) do
-    tags.(i) = `string:${s}`
+    tags.push(`string:${s}`)
   else when isArray(value) do
-    tags.(i) = "array"
+    tags.push("array")
   else when isObject(value) do
-    tags.(i) = "object"
+    tags.push("object")
   else when isBoolean(value) do
-    tags.(i) = "boolean"
+    tags.push("boolean")
   else
-    tags.(i) = "absent"
+    tags.push("absent")
   end
 end
 

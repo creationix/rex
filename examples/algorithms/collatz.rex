@@ -2,7 +2,7 @@
 // rex run examples/algorithms/collatz.rex
 // rex run examples/algorithms/collatz.rex max=200
 
-extern max: int | none
+extern mut max: int | none
 max = max or 100
 
 lengths: { *: int } = {}

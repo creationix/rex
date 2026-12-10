@@ -123,6 +123,7 @@ fn write_value(out: &mut String, value: rex_core::heap::Value, heap: &rex_core::
         match &heap.floats[id as usize] {
             FloatValue::Float(n) => { let _ = write!(out, "{n}"); }
             FloatValue::Decimal { sig, exp } => { let _ = write!(out, "{sig}e{exp}"); }
+            FloatValue::Blob(blob_id) => { let _ = write!(out, "<blob {} bytes>", heap.blobs[*blob_id].len()); }
         }
         return;
     }

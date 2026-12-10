@@ -1,7 +1,8 @@
 // Find perfect numbers up to max (default 1000)
-// rex examples/algorithms/perfect.rex
-// rex -e 'max = 2000' examples/algorithms/perfect.rex
+// rex run examples/algorithms/perfect.rex
+// rex run examples/algorithms/perfect.rex max=2000
 
+extern mut max: int | none
 max = max or 1000
 
 perfects = []
@@ -23,7 +24,7 @@ while n <= max do
   end
 
   when sum == n do
-    perfects.(i) = n
+    perfects.push(n)
     i += 1
   end
 

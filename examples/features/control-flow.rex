@@ -1,6 +1,7 @@
 // Control flow: when/unless, for, while, break/continue
-// rex examples/features/control-flow.rex
+// rex run examples/features/control-flow.rex
 
+extern mut value: int | none
 value = value or 7
 
 when value > 10 do

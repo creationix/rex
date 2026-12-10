@@ -1,7 +1,7 @@
 // Calculate the fibonacci numbers up to max (default 100)
 // rex run examples/fibonacci.rex
 // rex run examples/fibonacci.rex max=200
-extern max: int | none
+extern mut max: int | none
 max = max or 100
 
 // Declare an external function to print the results

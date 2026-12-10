@@ -55,7 +55,7 @@ end
 when method == "POST" do
   input = json.parse(body)
 
-  unless input and input.slug and input.title and input.body do
+  unless input.slug and input.title and input.body do
     res.status = 422
     return { ok: false error: "slug_title_body_required" }
   end
@@ -91,8 +91,12 @@ end
 
 ## Middleware
 
-A `_middleware.rex` runs before every handler in its folder and the folders below it, the outermost first. If it returns,
-the request stops there. If not, the variables it sets carry on into the handler.
+A `_middleware.rex` runs before every handler in its folder and the folders below it, the outermost first. A folder named
+`[owner]` counts too: its middleware runs for the routes inside it. If a middleware returns, the request stops there.
+
+A middleware's variables stay its own. What it hands on goes in `locals`, which the middleware and the handler after it
+can read. It's plain data, declared in the domain like everything else, so `extern locals: {mut user: User | none}`
+makes every handler that reads `locals.user` deal with `none`.
 
 ```rex
 /* routes/api/_middleware.rex */
@@ -101,7 +105,7 @@ unless api-key and db.get(`keys:${api-key}`) do
   res.status = 401
   return {ok: false, error: "invalid_api_key"}
 end
-log.info(`authenticated: ${api-key}`)
+locals.api-key = api-key
 ```
 
 The example's root middleware sets a request ID and security headers on every response, static files included.
@@ -133,8 +137,9 @@ returns is sent instead. The example's live cursors flip each cursor upside down
 /* routes/_ws/cursors.rex */
 msg = json.parse(event.data)
 when msg.gone do return event.data end
-when msg.x and msg.y do
-  return json.stringify({id: msg.id, x: msg.x, y: 1 - msg.y, color: msg.color, name: msg.name})
+y = msg.y
+when msg.x and y do
+  return json.stringify({id: msg.id, x: msg.x, y: 1 - y, color: msg.color, name: msg.name})
 end
 event.data
 ```
@@ -150,16 +155,17 @@ changes. Editors with the Rex extension complete from it.
 ```rexd
 type HttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "OPTIONS" | "HEAD"
 
-extern method: HttpMethod
-extern headers: {*: str & [str]}
+extern "M" method: HttpMethod
+extern "H" headers: {*: str}
 extern res: {
   mut status: int
-  mut headers: {mut *: str & [str]}
+  mut headers: {mut *: str}
 }
+extern locals: {mut *: some}
 
-extern db.get(key: str) -> str | none
-extern db.set(key: str, value: str) -> bool
-extern log.info(message: some)
+extern "Dg" db.get(key: str) -> str | none
+extern "Ds" db.set(key: str, value: str) -> str
+extern "Li" log.info(message: some)
 ```
 
 `db.get` may find nothing, and the checker knows it:
@@ -172,25 +178,31 @@ log.info(db.get("motd"))
 error: expected some for argument 'message' of log.info, got str | none
 ```
 
+A quoted name, such as `"Dg"`, is the shortcode the compiler writes for it. A host's shortcodes start with a capital letter,
+so none can be a built-in's: the domain is checked for that, and for types it doesn't declare.
+
 The server watches `routes/`. A save recompiles the file, rebuilds the route table and checks it, and the server says what
 changed on a WebSocket at `/__reload`, so a page with a few lines of script reloads itself. The example's layout has them.
 
 ```
-INFO  domain-aware compilation enabled (found .rexd)
-INFO  loaded 11 routes, 2 middlewares, 1 static files
+INFO  type checking with rex-serve.rexd
+INFO  type check: all clear
+INFO  loaded 12 routes, 2 middlewares, 1 static files
 INFO  listening on http://0.0.0.0:3000
-WARN  tour/static-files.rex:52: variable 'old-way' is assigned but never used
-INFO  type check: 0 error(s), 2 warning(s)
 ```
+
+A file with errors never runs. After a save, its last good version keeps running until it's fixed; a file that has never
+checked answers 500 with its first error instead, and a channel's transform drops its messages. The rest of the site carries on.
 
 ## What a handler can use
 
 | | |
 |---|---|
-| **Request** | `method`, `path`, `headers`, `query`, `cookies`, `body`, `params` |
-| **Response** | `res.status`, `res.headers` |
+| **Request** | `method`, `path`, `headers`, `query`, `cookies`, `body`, `params`, all read-only |
+| **Response** | `res.status` (or `status`), `res.headers` |
+| **From middleware** | `locals` |
 | **JSON** | `json.parse`, `json.stringify` |
-| **Database** | `db.get`, `db.set`, `db.delete`, `db.list(prefix)`: a key-value store in SQLite |
+| **Database** | `db.get`, `db.set`, `db.del`, `db.list(prefix)`: a key-value store in SQLite, or Upstash Redis |
 | **Channels** | `kv.publish(channel, message)`, plus an in-memory key-value store |
 | **Files** | `fs.read`, `fs.glob`, `fs.meta`, kept inside the project |
 | **Content** | `markdown.render`, `template.render` |
@@ -198,6 +210,7 @@ INFO  type check: 0 error(s), 2 warning(s)
 | **Time** | `time.now()`, `time.uuid()` (UUIDv7) |
 | **Crypto** | `crypto.hash`, `crypto.hmac`, `crypto.random` |
 | **Logging** | `log.info`, `log.warning`, `log.error` |
+| **Outside** | `http.fetch(url, options)`, and `secrets.*` from `REX_SECRET_*` environment variables |
 
 Every request runs under a gas limit, a million steps by default.
 

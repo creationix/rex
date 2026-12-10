@@ -2,7 +2,7 @@
 // rex run examples/primes.rex
 // rex run examples/primes.rex max=200
 
-extern max: int | none
+extern mut max: int | none
 max = max or 100
 
 // Sieve of Eratosthenes — mark composites in an object

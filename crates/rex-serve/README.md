@@ -60,7 +60,8 @@ res.status = 404
 
 ### Middleware
 
-Files named `_middleware.rex` run before every handler in their directory and all subdirectories. They execute root-first:
+Files named `_middleware.rex` run before every handler in their directory and all subdirectories, including a directory
+named like `[owner]`. They execute root-first:
 
 ```rex
 /* routes/api/_middleware.rex */
@@ -68,10 +69,11 @@ unless headers.authorization do
   res.status = 401
   return {error: "unauthorized"}
 end
-log.info(`authenticated: ${headers.authorization}`)
+locals.api-key = headers.authorization
 ```
 
-Variables set by middleware persist into downstream handlers.
+A middleware's variables stay its own. What it hands on goes in `locals`, which later middleware and the handler read.
+It carries over as plain data; declare its fields in the `.rexd`, such as `extern locals: {mut user: User | none}`.
 
 ### Static Files
 
@@ -114,21 +116,34 @@ gas_limit = 1_000_000
 dir = "routes"
 
 [db]
+backend = "sqlite" # "sqlite", "upstash", or "auto"
 path = "data.db"
 ```
+
+`auto` uses Upstash Redis when both `UPSTASH_REDIS_REST_URL` and
+`UPSTASH_REDIS_REST_TOKEN` are present, otherwise SQLite. `upstash` requires
+both variables and fails startup if either is missing. The `db.*` string KV
+operations use the selected backend; CAS/git object storage remains local.
+
+Environment variables prefixed with `REX_SECRET_` are exposed read-only through
+the Rex `secrets` object. For example, `REX_SECRET_API_KEY` is available as
+`secrets.api-key`.
 
 ## Type Checking
 
 Place a `.rexd` file in the project root to enable type checking. The type checker runs automatically:
 
-- **On startup**: checks all `.rex` files against the domain schema
-- **On file save**: incrementally checks only the changed files
-- **Diagnostics** appear in the server log with `file:line` format
+- **On startup**: checks the `.rexd` itself, then every `.rex` file against it
+- **On file save**: checks every file again
+- **Diagnostics** appear in the server log with `file:line:col` format
+
+A file with errors never runs. After a save, its last good version keeps running until it's fixed; a file that has never
+checked answers 500 with its first error, and a WebSocket transform drops its messages. The rest carries on.
 
 ```
 INFO  type checking with rex-serve.rexd
-ERROR api/_middleware.rex:19: variable 'principal' is assigned but never used
-INFO  type check: 1 error(s), 0 warning(s)
+ERROR routes/api/articles.rex:12:3: undefined variable 'imput'
+ERROR routes/api/articles.rex: has errors, so its last good version runs until they're fixed
 ```
 
 See [rex-serve.rexd](../../examples/knowledge-base/rex-serve.rexd) for a complete domain interface example.
@@ -166,8 +181,8 @@ The development loop: edit → save → server reloads + type checks → browser
 | `json.parse(text)`             | value       | Parse JSON string                                      |
 | `json.stringify(value)`        | string      | Serialize to JSON                                      |
 | `db.get(key)`                  | string/none | Get from SQLite KV store                               |
-| `db.set(key, value)`           | boolean     | Set in KV store                                        |
-| `db.delete(key)`               | boolean     | Delete from KV store                                   |
+| `db.set(key, value)`           | string      | Set in KV store; returns the value                     |
+| `db.del(key)`                  | string/none | Delete from KV store; returns the old value            |
 | `db.list(prefix)`              | array       | List entries by key prefix                             |
 | `fs.read(path)`                | string/none | Read file (sandboxed to project root)                  |
 | `fs.glob(pattern)`             | array       | List matching files                                    |

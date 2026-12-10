@@ -4,8 +4,8 @@
 // Some config options can be passed in via the CLI
 // So we need to define them here so the CLI knows what inputs this script supports
 // This will enable auto-complete and type checking for these variables
-extern pass-threshold: int | none
-extern max-grade: int | none
+extern mut pass-threshold: int | none
+extern mut max-grade: int | none
 
 // This should infer type integer without none
 pass-threshold = pass-threshold or 60
@@ -23,12 +23,13 @@ students = [
 ]
 
 subjects = [ k for k of students.0.scores ]
-results = []
+type Grade = { raw: int curved: int }
+results: [{ name: str average: num grades: { *: Grade } }] = []
 
-for i, student in students do
+for student in students do
   total = 0
   count = 0
-  grades = {}
+  grades: { *: Grade } = {}
 
   for subj, score in student.scores do
     curved = score + bonus
@@ -42,13 +43,12 @@ for i, student in students do
   end
 
   avg = total / count
-  results.(i) = { name: student.name average: avg grades: grades }
+  results.push({ name: student.name average: avg grades: grades })
 end
 
 honors = [ r.average >= 85 and r.name for r in results ]
 
 at-risk = []
-at-risk-n = 0
 for student in results do
   failed = false
   for subj, detail in student.grades do
@@ -57,8 +57,7 @@ for student in results do
     end
   end
   when failed == true do
-    at-risk.(at-risk-n) = student.name
-    at-risk-n += 1
+    at-risk.push(student.name)
   end
 end
 

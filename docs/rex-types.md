@@ -138,7 +138,7 @@ body = "<h1>Hi</h1>"   // error, if `extern body: str`: cannot assign to 'body':
 page = "<h1>Hi</h1>"   // fine: a local
 ```
 
-A domain is checked too: a type name that is neither built in (`str`, `int`, `num`, `bool`,
+A domain is checked too: a type name that is neither built in (`str`, `int`, `num`, `bool`, `blob`,
 `some`, `unknown`, `never`) nor declared with `type` is an error.
 
 ### Function signatures

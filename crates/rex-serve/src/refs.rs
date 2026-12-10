@@ -365,7 +365,9 @@ pub fn value_to_json(v: Value, heap: &Heap) -> serde_json::Value {
             .collect();
         serde_json::Value::Array(items)
     } else if v.is_object() {
+        // A key whose value is none is absent, as in an object literal: `{user: none}` is `{}`
         let map: serde_json::Map<String, serde_json::Value> = heap.object_pairs(v).iter()
+            .filter(|&&(_, val)| !val.is_none())
             .map(|&(k, val)| (heap.resolve_str(k).to_string(), value_to_json(val, heap)))
             .collect();
         serde_json::Value::Object(map)

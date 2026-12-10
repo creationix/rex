@@ -78,7 +78,7 @@ pub fn compile_with_domain(source: &str, domain: &str) -> String {
 enum Shortcode {
     /// Binding: `extern "r" req = ...` → Variable("req") becomes Ref("r")
     Ref(String),
-    /// Function: `extern "jp" json.parse(...)` → json.parse() call becomes Opcode("jp")
+    /// Function: `extern "Jp" json.parse(...)` → json.parse() call becomes Opcode("Jp")
     Opcode(String),
 }
 
@@ -149,7 +149,7 @@ fn extract_shortcodes(domain: &str) -> std::collections::HashMap<String, Shortco
                     if let Some(first) = first {
                         if let Some(nav) = first.as_node() {
                             if nav.kind() == SyntaxKind::NavExpr {
-                                // extern "jp" json.parse(...) → key is "json.parse"
+                                // extern "Jp" json.parse(...) → key is "json.parse"
                                 let idents: Vec<String> = nav.children_with_tokens()
                                     .filter(|c| c.kind() == SyntaxKind::Ident)
                                     .map(|c| c.as_token().unwrap().text().to_string())
