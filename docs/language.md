@@ -95,7 +95,11 @@ x = 42                 // bind and return value
 x: {*: integer} = {}   // with type annotation (for type checker)
 old = x := 2           // swap: returns previous value
 x += 1                 // compound: +=  -=  *=  /=  %=  &=  |=  ^=
+items.(0) = "first"    // replace an index the array has
+items.(items.size) = 9 // its length appends, as items.push(9) does
 ```
+
+Any other array index, past the end or negative, is an error when it runs.
 
 ### Arithmetic
 

@@ -16,6 +16,8 @@ pub enum RexError {
     UnexpectedTag(u8),
     InvalidBytecode(String),
     HostError(String),
+    /// A write to an array at an index other than one it has, or the next one
+    IndexOutOfRange { index: i64, len: usize },
     BreakSignal(u32),
     ContinueSignal(u32),
     ReturnSignal(Value),
@@ -29,6 +31,10 @@ impl std::fmt::Display for RexError {
             RexError::UnexpectedTag(t) => write!(f, "unexpected tag: {:?}", *t as char),
             RexError::InvalidBytecode(msg) => write!(f, "invalid bytecode: {msg}"),
             RexError::HostError(msg) => write!(f, "host error: {msg}"),
+            RexError::IndexOutOfRange { index, len } => write!(
+                f,
+                "can't write index {index} of an array of {len}: an array grows only at its end, by index {len} or push"
+            ),
             RexError::BreakSignal(_) => write!(f, "break outside loop"),
             RexError::ContinueSignal(_) => write!(f, "continue outside loop"),
             RexError::ReturnSignal(_) => write!(f, "return signal"),
@@ -1192,8 +1198,12 @@ impl<'a> Interpreter<'a> {
 
         if target.is_array() {
             if let Some(idx) = key.to_i64(&self.heap) {
-                if idx >= 0 {
-                    self.heap.array_set(target, idx as usize, val);
+                // An index it has replaces; the next one appends, as push does; any other is an error
+                let len = self.heap.array_len(target);
+                match usize::try_from(idx) {
+                    Ok(i) if i < len => self.heap.array_set(target, i, val),
+                    Ok(i) if i == len => self.heap.array_push(target, val),
+                    _ => return Err(RexError::IndexOutOfRange { index: idx, len }),
                 }
             }
             return Ok(());

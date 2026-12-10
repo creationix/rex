@@ -1130,6 +1130,16 @@ fn interpret_type_object(node: &SyntaxNode) -> Type {
 
 /// Returns the return type for a built-in method call, or None if not a built-in.
 fn builtin_method_type(target: &Type, method: &str, _args: &[Type]) -> Option<Type> {
+    // A string whose value is known, or one of several, has a string's methods
+    let is_str = |t: &Type| matches!(t, Type::Str | Type::LiteralStr(_));
+    let widened = match target {
+        Type::LiteralStr(_) => Some(Type::Str),
+        Type::Union(members) if members.iter().all(is_str) => Some(Type::Str),
+        _ => None,
+    };
+    if let Some(str_type) = widened {
+        return builtin_method_type(&str_type, method, _args);
+    }
     match target {
         Type::Array(elem) => match method {
             "push" => Some(Type::Array(elem.clone())),
@@ -1279,6 +1289,32 @@ fn collect_nav_name(node: &SyntaxNode) -> String {
         }
     }
     parts.join(".")
+}
+
+/// The name of a static path such as `s.id` or `a.b.c`: none for `s.(key)`, `f().x` and the like.
+fn static_nav_path(node: &SyntaxNode) -> Option<String> {
+    let children: Vec<_> = non_trivia_children(node).collect();
+    if children.len() != 3 || as_token_kind(&children[1]) != Some(SyntaxKind::Dot) {
+        return None;
+    }
+    let base = match &children[0] {
+        rowan::NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident => t.text().to_string(),
+        rowan::NodeOrToken::Node(n) if n.kind() == SyntaxKind::NavExpr => static_nav_path(n)?,
+        _ => return None,
+    };
+    match &children[2] {
+        rowan::NodeOrToken::Token(t)
+            if t.kind() == SyntaxKind::Ident || t.kind() == SyntaxKind::DecimalNumber || t.kind().is_keyword() =>
+        {
+            Some(format!("{base}.{}", t.text()))
+        }
+        _ => None,
+    }
+}
+
+/// The scope key of a narrowed path: kept apart from variables, and from paths stored by assignment
+fn narrowed_key(path: &str) -> String {
+    format!("?{path}")
 }
 
 /// Extract the function name from a CallExpr (the callee before the parens).
@@ -1503,6 +1539,10 @@ impl<'a> TypeEnv<'a> {
         }
 
         for name in all_names {
+            // What a guard said about a path holds only inside its branch
+            if name.starts_with('?') {
+                continue;
+            }
             // Rex has no block scope: a variable first assigned in a branch exists after it,
             // as none where that branch didn't run
             let outer_ty = self
@@ -1559,6 +1599,9 @@ impl<'a> TypeEnv<'a> {
         }
         let mut merges = Vec::new();
         for (name, inner_ty) in scope {
+            if name.starts_with('?') {
+                continue;
+            }
             let outer_ty = self
                 .scopes
                 .iter()
@@ -1578,6 +1621,24 @@ impl<'a> TypeEnv<'a> {
             for (name, ty) in merges {
                 parent.insert(name, ty);
             }
+        }
+    }
+
+    /// The type of a static path such as `s.id`, narrowed where a guard narrowed it
+    fn path_type(&self, path: &str) -> Option<Type> {
+        if let Some(ty) = self.lookup_var(&narrowed_key(path)) {
+            return Some(ty);
+        }
+        let (parent, key) = path.rsplit_once('.')?;
+        let parent_ty = if parent.contains('.') { self.path_type(parent)? } else { self.lookup_var(parent)? };
+        Some(self.resolve_type(&parent_ty).resolve_property(key).into_type())
+    }
+
+    /// An assignment under `root` may change any path below it: forget what guards said about them
+    fn forget_narrowed_paths(&mut self, root: &str) {
+        let prefix = narrowed_key(&format!("{root}."));
+        for scope in &mut self.scopes {
+            scope.retain(|k, _| !k.starts_with(&prefix));
         }
     }
 
@@ -2311,6 +2372,7 @@ impl<'a> TypeEnv<'a> {
         // Extract variable name from LHS
         if let Some(name) = self.extract_assign_target(&children[..op_idx]) {
             let op = as_token_kind(&children[op_idx]);
+            self.forget_narrowed_paths(name.split('.').next().unwrap_or(&name));
 
             // An extern must be declared `mut` to be written, by name or by property;
             // a write that isn't allowed isn't type-checked as well
@@ -3132,6 +3194,10 @@ impl<'a> TypeEnv<'a> {
         }
 
         let base_type = self.infer_child(&children[0]);
+        // A guard such as `unless s.id do return end` narrowed this path
+        if let Some(ty) = static_nav_path(node).and_then(|path| self.lookup_var(&narrowed_key(&path))) {
+            return ty;
+        }
         let base_type = self.resolve_type(&base_type);
 
         // Check if this is dynamic navigation .(expr) vs static .key
@@ -3570,8 +3636,9 @@ impl<'a> TypeEnv<'a> {
                     }
                     // Navigation: `when user.name do` → user.name exists
                     SyntaxKind::NavExpr => {
-                        let name = collect_nav_name(n);
-                        narrowings.push(Narrowing::Exists(name));
+                        if let Some(path) = static_nav_path(n) {
+                            narrowings.push(Narrowing::Exists(path));
+                        }
                     }
                     _ => {}
                 }
@@ -3689,6 +3756,10 @@ impl<'a> TypeEnv<'a> {
                 Narrowing::Exists(name) => {
                     if let Some(ty) = self.lookup_var(name) {
                         self.set_var(name, ty.remove_none());
+                    } else if name.contains('.') {
+                        if let Some(ty) = self.path_type(name) {
+                            self.set_var(&narrowed_key(name), ty.remove_none());
+                        }
                     }
                 }
                 Narrowing::TypePredicate(name, predicate_type) => {
@@ -3720,7 +3791,11 @@ impl<'a> TypeEnv<'a> {
             match n {
                 Narrowing::Exists(name) => {
                     // In else branch, the variable is none
-                    self.set_var(name, Type::None);
+                    if name.contains('.') && self.lookup_var(name).is_none() {
+                        self.set_var(&narrowed_key(name), Type::None);
+                    } else {
+                        self.set_var(name, Type::None);
+                    }
                 }
                 Narrowing::TypePredicate(_name, _) => {
                     // In else branch, the variable is NOT that type
@@ -4566,6 +4641,33 @@ mod tests {
     }
 
     #[test]
+    fn string_literals_have_string_methods() {
+        let schema = parse_rexd("extern \"Us\" use(value: str)\nextern mode: \"a\" | \"b\"");
+        let diags = |src: &str| check_source(src, &schema).into_iter()
+            .map(|d| d.message).collect::<Vec<_>>();
+        assert_eq!(diags("s = \"hello\"\nuse(s.slice(1, 3).upper())"), Vec::<String>::new());
+        assert_eq!(diags("use(mode.upper())"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn guards_narrow_property_paths() {
+        let schema = parse_rexd("extern \"Jp\" json.parse(text: str) -> some\nextern \"Uq\" use(value: some)");
+        let errors = |src: &str| check_source(src, &schema).into_iter()
+            .filter(|d| d.kind == DiagnosticKind::Error).count();
+        let s = "s = json.parse(\"{}\")\n";
+        // A guard that returns early narrows the path after it, `and` included
+        assert_eq!(errors(&format!("{s}unless s.id do\n  return 1\nend\nuse(s.id)")), 0);
+        assert_eq!(errors(&format!("{s}unless s.id and s.url do\n  return 1\nend\nuse(s.id)\nuse(s.url)")), 0);
+        assert_eq!(errors(&format!("{s}unless s.a.b do\n  return 1\nend\nuse(s.a.b)")), 0);
+        // Inside the branch, and only there
+        assert_eq!(errors(&format!("{s}when s.id do\n  use(s.id)\nend")), 0);
+        assert_eq!(errors(&format!("{s}when s.id do\n  1\nend\nuse(s.id)")), 1);
+        // Reassigning the base forgets it; a dynamic key doesn't narrow a static one
+        assert_eq!(errors(&format!("{s}unless s.id do\n  return 1\nend\ns = json.parse(\"{{}}\")\nuse(s.id)")), 1);
+        assert_eq!(errors(&format!("{s}k = \"id\"\nunless s.(k) do\n  return 1\nend\nuse(s.id)")), 1);
+    }
+
+    #[test]
     fn unions_fit_unions_member_by_member() {
         let none_or_bool = Type::Union(vec![Type::None, Type::Bool]);
         assert!(none_or_bool.is_assignable_to(&Type::Union(vec![Type::Bool, Type::None])));
@@ -5403,20 +5505,18 @@ extern method: HttpMethod"#,
 
     #[test]
     fn narrow_and_chain() {
-        // when input and input.slug do → input is narrowed (none removed),
-        // but input.slug is re-evaluated and the property lookup re-adds | none.
-        // The `and` chain narrows the condition variable, but doesn't propagate
-        // narrowing through navigation. This means `input.slug + "-suffix"`
-        // correctly errors because input.slug is still `str | none`.
+        // when input and input.slug do → both input and input.slug exist in the branch
         let diags = check_with(
             "when input and input.slug do\n  input.slug + \"-suffix\"\nend",
             "extern input: {slug: str | none} | none",
         );
-        assert!(
-            has_error(&diags, "narrow with 'when' first"),
-            "expected none-in-operator error: {:?}",
-            diags
+        assert!(!diags.iter().any(|d| d.kind == DiagnosticKind::Error), "{diags:?}");
+        // but not after it
+        let diags = check_with(
+            "when input and input.slug do\n  1\nend\ninput.slug + \"-suffix\"",
+            "extern input: {slug: str | none} | none",
         );
+        assert!(has_error(&diags, "narrow with 'when' first"), "{diags:?}");
     }
 
     #[test]

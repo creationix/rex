@@ -1808,6 +1808,24 @@ a.push(3)
 [1, 2, 3]
 ```
 
+### Writing by index
+
+Writing an index the array has replaces that value. Writing the next index, its length, appends, as `push` does:
+
+```rex
+a = [ 1, 2 ]
+a.(0) = 10
+a.(2) = 3
+a
+```
+
+```json
+[10, 2, 3]
+```
+
+Any other index, past the end or negative, is a runtime error rather than a hole or a write that's ignored:
+`a.(5) = 1` on an array of 3 stops with "can't write index 5 of an array of 3".
+
 ### pop
 
 Removes and returns the last element.

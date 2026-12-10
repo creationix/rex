@@ -36,14 +36,6 @@ and use it as the required pre-release gate.
 
 ---
 
-## Undecided: writing past the end of an array does nothing
-
-`out = []` then `out.(0) = 1` leaves `out` empty, silently, in the interpreter. Several examples were written
-expecting it to append, and returned empty results until they were changed to `.push()`. Either it should append
-(at exactly the length), or it should be an error the checker can report; it shouldn't be a silent no-op.
-
----
-
 ## Path to 1.0
 
 The current Rust implementation is a prototype — valuable for proving the
