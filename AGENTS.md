@@ -156,4 +156,5 @@ Each is one page of Markdown. Read it before the work it's about, not all of the
   so the Rex compiler and the rx library write two different encodings, both called RX. They may be unified later, but that
   isn't decided: don't promise it.
   Say which one a snippet is, and don't present either as final.
-- Leave out private repositories when writing about the related projects: check with `gh repo view` before naming one, and don't name them here either, as this file is served.
+- Leave out private repositories when writing about the related projects: check with `gh repo view` before naming one, and don't name them here either, as this repository is public on GitHub.
+- `revision-config.json` keeps `AGENTS.md` and `CLAUDE.md` off the site: they're for agents, not readers.
