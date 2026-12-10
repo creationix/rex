@@ -74,6 +74,28 @@ sql.run("insert-article", {slug: slug, title: title, body: body, author: _user})
 The case that motivates actions most: a call to a payment or mail service, with a key the page must never see, and the
 result recorded in the database ([`examples/_sql/actions/checkout.rex`](examples/_sql/actions/checkout.rex)).
 
+## Why Rex doesn't write SQL
+
+Rex reaches the database only through the project's SQL actions, by name: `sql("article", {slug: slug})`. It never holds a
+query of its own. That's on purpose:
+
+- **The SQL stays where revision already guards it.** Each action is a `.sql` file with its parameters and its
+  `-- @signed-in`, `-- @owner` and `-- @require` lines, and those apply the same whether a page or a Rex action calls it.
+  There's one set of rules for the data, not two.
+- **No SQL built from strings.** A query can't be assembled from what a caller sent, so there's no SQL injection to
+  defend against.
+- **One way in.** A page can call the same action directly. A Rex action adds logic around actions, but can't reach
+  data that the project's actions don't already expose.
+- **Transactions stay short.** Each SQL action runs as its own transaction, so none is held open across a call to
+  another service.
+
+The cost: a Rex action can't run a one-off query. It needs a SQL action for each one, a small file each. If that proves
+too much, a later step could let a Rex action name a query file of its own, still never a string. It shouldn't come
+before there's a need for it.
+
+For comparison, rex-serve gives Rex a key-value store (`db.get`, `db.set`, `db.del`, `db.list(prefix)`: strings by key,
+in one SQLite table or in Upstash Redis), with no queries at all. On revision, that role goes to SQL actions.
+
 ## Pages
 
 A page is a `.rex` file among the served files that answers GET with HTML. `articles/[slug].rex` answers
