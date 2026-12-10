@@ -342,11 +342,13 @@ extern "Jp" json.parse(text: str) -> some</code></pre>
       </div>
       <div class="principle">
         <h3>A script, checked against it</h3>
-<pre><code class="language-rex">items = db.list(42)
-headers.cookie.size</code></pre>
+<pre><code class="language-rex">db.list(42)
+method = "POST"
+status = headers.cookie.size</code></pre>
 <pre><code class="language-errors">$ rex check --domain articles.rexd bad.rex
-bad.rex:1:9: error: expected str for argument 'prefix' of db.list, got int
-bad.rex:2:1: warning: unknown property 'size' on some branches of str | none</code></pre>
+bad.rex:1:1: error: expected str for argument 'prefix' of db.list, got int
+bad.rex:2:1: error: cannot assign to 'method': it's a read-only extern. Use another name for a local, or declare it `extern mut method` if the host lets it be written
+bad.rex:3:1: error: type int | none is not assignable to int, the type of 'status'</code></pre>
       </div>
     </div>
   </div>

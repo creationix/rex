@@ -212,9 +212,10 @@ impl Type {
                 if let Some(tw_type) = tw {
                     if sw.is_none() {
                         // Source is a rigid object, target is a map — allowed if all
-                        // source field values are assignable to the wildcard type
+                        // source field values are assignable to the wildcard type.
+                        // A field that may be none may be absent, which a map allows
                         for (_, sv) in sf {
-                            if !sv.is_assignable_to(tw_type) {
+                            if !sv.remove_none().is_assignable_to(tw_type) {
                                 return false;
                             }
                         }
@@ -258,6 +259,12 @@ impl Type {
                 }
             }
             Type::Blob => {
+                match key {
+                    "size" => PropertyResult::Known(Type::Int),
+                    _ => PropertyResult::Unknown,
+                }
+            }
+            Type::Str | Type::LiteralStr(_) => {
                 match key {
                     "size" => PropertyResult::Known(Type::Int),
                     _ => PropertyResult::Unknown,
@@ -4647,6 +4654,18 @@ mod tests {
             .map(|d| d.message).collect::<Vec<_>>();
         assert_eq!(diags("s = \"hello\"\nuse(s.slice(1, 3).upper())"), Vec::<String>::new());
         assert_eq!(diags("use(mode.upper())"), Vec::<String>::new());
+        assert_eq!(diags("use(`${\"hello\".size + 1}`)"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_field_that_may_be_none_fits_a_map() {
+        // Rex drops none values from an object, so `{a: x}` with x: str | none has a str or no `a`
+        let schema = parse_rexd("extern x: str | none\nextern \"Uo\" use(o: {*: str})\nextern \"Ur\" need(o: {a: str})");
+        let errors = |src: &str| check_source(src, &schema).into_iter()
+            .filter(|d| d.kind == DiagnosticKind::Error).count();
+        assert_eq!(errors("use({a: x})"), 0);
+        // but not a field the target requires
+        assert_eq!(errors("need({a: x})"), 1);
     }
 
     #[test]
