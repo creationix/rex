@@ -1,9 +1,10 @@
-<!-- From https://revision.studio/usage.md, version ef1929df. -->
+<!-- From https://revision.studio/usage.md, version d0a8fc08. -->
 ## Live preview
 
 This repository is served by revision, https://revision.studio: each save is live at a URL within a second, and each push is a deploy that stays up.
 This section is a copy of https://revision.studio/usage.md, short on purpose: what's here always holds, and the pages it links to are read when they're
-needed. When the agent says this copy is out of date, replace the whole section with that address's.
+needed. When the agent says this copy is out of date, replace the whole section with that address's, and commit that on its own, as
+"Update the revision usage notes", apart from other work.
 
 ### Setting up, once
 
@@ -36,7 +37,15 @@ Start the agent before anything else: the first time on a machine, it waits on t
    working on it, so it stays the same if the checkout or worktree is made again, as a subagent's may be. Give the user that one for a
    branch they'll come back to.
 5. Before saying it's live, check it: `curl -sI <url>` answers 200, and its `x-revision-root` is the id on the agent's latest
-   "published" line. If it isn't, the agent hasn't sent that save yet, or has stopped: read its output.
+   "published" line. If it isn't, the agent hasn't sent that save yet, or has stopped: read its output. After a build, `curl -sI` a file
+   it wrote too, which the root being current doesn't promise.
+6. For browser tests, such as Playwright's, the address is the base URL, and nothing else is needed: pages need no sign-in, and the
+   browser needs no settings for revision. `baseURL: "https://<project>---<branch>.revision.site"` tests the session, which follows the
+   branch; `<project>--<branch>` tests its deploy, after `--wait`.
+
+When one agent works with the user and starts subagents to do the editing, as in worktrees side by side: that agent starts each
+worktree's revision agent itself, as in step 2, so it lasts until that agent's own session ends, whatever the subagents' turns do. Add
+`--timeout forever` if the user comes back to them between gaps. The subagents only edit files; give the user the branch addresses.
 
 ### One project per repository, a branch per topic
 
@@ -50,8 +59,9 @@ own live address under the project, which the dashboard lists by branch. Push a 
 ### Deploying
 
 1. Commit, then push to the `revision` remote the agent added: `git push revision main`. The push prints the URL. In a worktree,
-   `git remote get-url revision` is the project it deploys.
-2. Before saying it's live, wait for it: `node agent.mjs --server https://revision.studio --wait <project>` (or `<project>--<branch>`) returns once that
+   `git remote get-url revision` is the project it deploys. If the agent said "deploys from GitHub", push to GitHub instead
+   (`git push origin main`): that deploys, and a push to `revision` isn't needed. This copy needs no change for that.
+2. Before saying it's live, wait for it: `node agent.mjs --server https://revision.studio --wait <project>` (or `<project>--<branch>`, a tag's or a commit's address) returns once that
    address serves `HEAD`, or a newer commit that has it, and prints where; after 5 minutes (`--timeout`) it fails, saying what is
    served. Don't poll `x-revision-commit` in a loop: one `curl -sI <url> | grep -i x-revision-commit` is for checking by hand.
 
@@ -76,8 +86,8 @@ says so, until GitHub has what was pushed here too. After pushing to GitHub, `--
 - Only the push event is needed: a branch deleted on GitHub comes as a push, with `"deleted": true`.
 - To see it work: `gh api repos/<owner>/<repo>/hooks/<id>/deliveries` shows each delivery, a ping answered 200 and a push 202.
   Then `--wait <address> <the branch's head>` returns at once.
-- Once it's linked, the agent says "deploys from GitHub" when it starts. Push to GitHub alone, and change any "push to `revision`"
-  step in `AGENTS.md` to say so.
+- Once it's linked, the agent says "deploys from GitHub" when it starts. Push to GitHub alone; `AGENTS.md`'s copy of these notes
+  already says so, and needs no change.
 
 ### What's served
 
@@ -97,7 +107,11 @@ Optional, at the repository's root, and read from each commit, so each branch ha
   repository, such as `db`, which then isn't served.
 - `migrations`: the migrations themselves, as a list of SQL statements, in place of `migrations/*.sql`. Each runs once, in order. As with files,
   add to the end; never change or remove one that's been pushed.
-- An option revision doesn't know, a folder that isn't there, or JSON that doesn't parse stops every page with a 500 that says what's wrong,
+- `exclude`: folders and files, from the repository's root like `root`, that aren't served or kept offline, such as a native app's
+  sources beside a web app: `"exclude": ["tv", "notes/drafts.md"]`. Anything in them is not found, however it's asked for.
+  What it names needn't exist yet, so it can go in before the folder does.
+  For what's only the agent's, such as logs, `.gitignore` is still the way: nothing git ignores is served.
+- An option revision doesn't know, a `root` or `sql` folder that isn't there, or JSON that doesn't parse stops every page with a 500 that says what's wrong,
   so a misspelt one is never silently ignored.
 
 ## What always holds
