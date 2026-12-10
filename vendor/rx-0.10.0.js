@@ -485,10 +485,10 @@ function encode(rootValue, options) {
         off += len;
         return emitUnsigned(TAG_COMMA, len);
       }
-      const result2 = textEncoder.encodeInto(value, buf.subarray(off));
-      pos += result2.written;
-      off += result2.written;
-      return emitUnsigned(TAG_COMMA, result2.written);
+      const result = textEncoder.encodeInto(value, buf.subarray(off));
+      pos += result.written;
+      off += result.written;
+      return emitUnsigned(TAG_COMMA, result.written);
     }
     const maxBytes = len * 3;
     ensureCapacity(maxBytes + 16);
@@ -1324,9 +1324,9 @@ function _openContext(buffer, refs) {
       }
       if (typeof prop === "symbol")
         return;
-      if (prop === "length")
-        return childCount(info);
       if (info.tag === "array") {
+        if (prop === "length")
+          return childCount(info);
         const idx = Number(prop);
         if (Number.isInteger(idx) && idx >= 0)
           return getChild(info, idx);
@@ -1352,9 +1352,9 @@ function _openContext(buffer, refs) {
         return true;
       if (typeof prop === "symbol")
         return false;
-      if (prop === "length")
-        return true;
       if (info.tag === "array") {
+        if (prop === "length")
+          return true;
         const idx = Number(prop);
         return Number.isInteger(idx) && idx >= 0 && idx < childCount(info);
       }
@@ -1603,7 +1603,7 @@ function inspect(buffer, refs) {
               }
               if (state.tag === ":") {
                 let n = 0;
-                for (const _2 of entriesOf(proxy))
+                for (const _ of entriesOf(proxy))
                   n++;
                 return n;
               }
@@ -1727,12 +1727,12 @@ function inspect(buffer, refs) {
         sc.right = sc.val;
         read(sc);
       }
-      const contentEnd2 = node.left - node.size;
+      const contentEnd = node.left - node.size;
       let valPos = c.val;
       if (sc.tag === "array") {
         let keyPos = sc.val;
         const keyEnd = sc.left;
-        while (keyPos > keyEnd && valPos > contentEnd2) {
+        while (keyPos > keyEnd && valPos > contentEnd) {
           const keyNode = makeNode(keyPos);
           const valNode = makeNode(valPos);
           yield [keyNode, valNode];
@@ -1745,7 +1745,7 @@ function inspect(buffer, refs) {
         const kc = makeCursor(buffer);
         let keyPos = sc.val;
         const keyEnd = sc.left;
-        while (keyPos > keyEnd && valPos > contentEnd2) {
+        while (keyPos > keyEnd && valPos > contentEnd) {
           const keyNode = makeNode(keyPos);
           const valNode = makeNode(valPos);
           yield [keyNode, valNode];
@@ -3158,9 +3158,9 @@ function _openContext2(buffer, refs, refNames) {
       }
       if (typeof prop === "symbol")
         return;
-      if (prop === "length")
-        return childCount(info);
       if (info.tag === "array") {
+        if (prop === "length")
+          return childCount(info);
         const idx = Number(prop);
         if (Number.isInteger(idx) && idx >= 0)
           return getChild(info, idx);
@@ -3186,9 +3186,9 @@ function _openContext2(buffer, refs, refNames) {
         return true;
       if (typeof prop === "symbol")
         return false;
-      if (prop === "length")
-        return true;
       if (info.tag === "array") {
+        if (prop === "length")
+          return true;
         const idx = Number(prop);
         return Number.isInteger(idx) && idx >= 0 && idx < childCount(info);
       }
@@ -3274,68 +3274,68 @@ function decode2(input, options) {
   return open2(input, options?.refs);
 }
 export {
-  utf8Sort,
-  tune,
-  toZigZag,
-  stringify,
-  strHasPrefix,
-  strEquals,
-  strCompare,
-  splitNumber,
-  seekChild,
-  strHasPrefix2 as rxbStrHasPrefix,
-  strEquals2 as rxbStrEquals,
-  strCompare2 as rxbStrCompare,
-  seekChild2 as rxbSeekChild,
-  resolveStr2 as rxbResolveStr,
-  readStr2 as rxbReadStr,
-  read2 as rxbRead,
-  rawBytes2 as rxbRawBytes,
-  prepareKey2 as rxbPrepareKey,
-  open2 as rxbOpen,
-  makeCursor2 as rxbMakeCursor,
-  handle2 as rxbHandle,
-  findKey2 as rxbFindKey,
-  findByPrefix2 as rxbFindByPrefix,
-  encode2 as rxbEncode,
-  decode2 as rxbDecode,
-  collectChildren2 as rxbCollectChildren,
-  resolveStr,
-  readStr,
-  read,
-  rawBytes,
-  prepareKey,
-  parse,
-  open,
-  makeKey,
-  makeCursor,
-  isB64,
-  inspect,
-  handle,
-  fromZigZag,
-  findKey,
-  findByPrefix,
-  encode,
-  decode,
-  collectChildren,
-  b64encodeTable,
-  b64decodeTable,
-  b64chars,
-  b64Write,
-  b64Stringify,
-  b64Sizeof,
-  b64Read,
-  b64Parse,
-  TAG_STAR,
-  TAG_SEMI,
-  TAG_PLUS,
-  TAG_HASH,
-  TAG_DOT,
-  TAG_COMMA,
-  TAG_COLON,
-  TAG_CARET,
-  STRING_CHAIN_THRESHOLD,
-  STRING_CHAIN_DELIMITER,
+  DEDUP_COMPLEXITY_LIMIT,
   INDEX_THRESHOLD,
-  DEDUP_COMPLEXITY_LIMIT
+  STRING_CHAIN_DELIMITER,
+  STRING_CHAIN_THRESHOLD,
+  TAG_CARET,
+  TAG_COLON,
+  TAG_COMMA,
+  TAG_DOT,
+  TAG_HASH,
+  TAG_PLUS,
+  TAG_SEMI,
+  TAG_STAR,
+  b64Parse,
+  b64Read,
+  b64Sizeof,
+  b64Stringify,
+  b64Write,
+  b64chars,
+  b64decodeTable,
+  b64encodeTable,
+  collectChildren,
+  decode,
+  encode,
+  findByPrefix,
+  findKey,
+  fromZigZag,
+  handle,
+  inspect,
+  isB64,
+  makeCursor,
+  makeKey,
+  open,
+  parse,
+  prepareKey,
+  rawBytes,
+  read,
+  readStr,
+  resolveStr,
+  collectChildren2 as rxbCollectChildren,
+  decode2 as rxbDecode,
+  encode2 as rxbEncode,
+  findByPrefix2 as rxbFindByPrefix,
+  findKey2 as rxbFindKey,
+  handle2 as rxbHandle,
+  makeCursor2 as rxbMakeCursor,
+  open2 as rxbOpen,
+  prepareKey2 as rxbPrepareKey,
+  rawBytes2 as rxbRawBytes,
+  read2 as rxbRead,
+  readStr2 as rxbReadStr,
+  resolveStr2 as rxbResolveStr,
+  seekChild2 as rxbSeekChild,
+  strCompare2 as rxbStrCompare,
+  strEquals2 as rxbStrEquals,
+  strHasPrefix2 as rxbStrHasPrefix,
+  seekChild,
+  splitNumber,
+  strCompare,
+  strEquals,
+  strHasPrefix,
+  stringify,
+  toZigZag,
+  tune,
+  utf8Sort
 };

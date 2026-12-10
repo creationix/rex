@@ -237,7 +237,7 @@ end
 }</textarea>
         </div>
         <div class="part out">
-          <header><b>site-manifest.rx</b><span class="sizes" id="rx-sizes">encoded in your browser by <code>@creationix/rx</code> 0.9.1</span></header>
+          <header><b>site-manifest.rx</b><span class="sizes" id="rx-sizes">encoded in your browser by <code>@creationix/rx</code> 0.10.0</span></header>
 <pre class="tape"><code id="rx-out" class="language-rx"></code></pre>
         </div>
       </div>
@@ -398,7 +398,7 @@ end
         <p><b>Two encodings.</b> RX began as the data part of REXC and has been optimized on its own since. The <a href="https://github.com/creationix/rx">rx library</a> (<code>@creationix/rx</code> on npm, and the <a href="https://rx.run/">viewer</a>) reads right to left: a value's tag and size come last. The Rex compiler writes REXC left to right, tag first. Here is <code>{"users":["alice","bob"],"version":3}</code> in each:</p>
       </div>
       <div>
-        <p class="muted">@creationix/rx 0.9.1 · <a href="https://github.com/creationix/rx/blob/main/docs/rx-format.md">its spec</a></p>
+        <p class="muted">@creationix/rx 0.10.0 · <a href="https://github.com/creationix/rx/blob/main/docs/rx-format.md">its spec</a></p>
 <pre class="tape"><code class="language-rx">+6version,7bob,3alice,5;cusers,5:w</code></pre>
         <p class="muted" style="margin-top:1rem">rex encode · <a href="/docs/rx-format.md">its spec</a></p>
 <pre class="tape"><code class="language-rexc">{5,users[5,alice3,bob]7,version6+}</code></pre>
@@ -469,7 +469,7 @@ npx @creationix/rx data.rx users 0  # the CLI</code></pre>
 <script type="module">
 import { encoded, highlight } from "/site/highlight.js"
 import { editable } from "/site/editor.js"
-import { stringify } from "/vendor/rx-0.9.1.js"
+import { stringify } from "/vendor/rx-0.10.0.js"
 
 // The example tabs
 for (const tab of document.querySelectorAll('.tablist [role="tab"]')) {

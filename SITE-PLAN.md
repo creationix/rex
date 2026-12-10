@@ -34,7 +34,7 @@ Rex should get its own idea, hero and look, built the same way.
 | Rex, the language | `rex/crates/rex-core`, `docs/language.md`, `docs/spec-by-example.md` | Active, Rust |
 | `.rexd` domains and the type checker | `docs/rex-types.md` | Active |
 | REXC, the bytecode | `docs/rexc-bytecode.md` | Active |
-| RX, the data format and store | `creationix/rx` (`@creationix/rx` 0.9.1, 383 stars), `rex/docs/rx-format.md` | Two diverged specs: see the first open question |
+| RX, the data format and store | `creationix/rx` (`@creationix/rx` 0.10.0, 383 stars), `rex/docs/rx-format.md` | Two diverged specs: see the first open question |
 | `rex` CLI: run, compile, check, inspect, decompile, REPL, LSP, MCP | `crates/rex-cli` | Active; installed only with `cargo install` |
 | `rx` CLI: show, convert, inspect, stats | `creationix/rx` | Published on npm |
 | The RX viewer | `packages/web-viewer` (Svelte, Vite, Tailwind), on Vercel at rx.run | Live |
@@ -178,7 +178,7 @@ Small fixes this turns up:
 ## Done, on the `site` branch
 
 - The skeleton: `_head.html`, `_layout.html`, `site/site.css`, `site/theme.js`, `site/doc.js`, `site/highlight.js`.
-- The home page, with real compiler output and a live JSON → RX encoder (`vendor/rx-0.9.1.js`).
+- The home page, with real compiler output and a live JSON → RX encoder (`vendor/rx-0.10.0.js`).
 - `/compare`, and the existing `docs/*.md` served as pages.
 - `/serve`: rex-serve, quoting the knowledge-base example and checked against its `.rexd`; a section on the home page links to it.
 - `rex-wasm` gained `run` (`eval` in Rust); the hero's handler compiles, checks and runs live in the page, from `site/rex/`.

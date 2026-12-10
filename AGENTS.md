@@ -163,7 +163,7 @@ Each is one page of Markdown. Read it before the work it's about, not all of the
   `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the version `Cargo.lock` pins), and it's committed, as the site has no
   build step. Rebuild it after a change to `rex-core` or `rex-wasm`. In JavaScript the bindings are `compile`, `check`, `parse` and
   `run`. `site/editor.js` makes a highlighted block editable. Without the wasm, the panel shows the same handler as static text.
-- `vendor/rx-0.9.1.js` is `@creationix/rx`'s own built `dist/index.js`, unchanged, for the home page's live JSON → RX encoder.
+- `vendor/rx-0.10.0.js` is `@creationix/rx`'s own built `dist/index.js`, unchanged, for the home page's live JSON → RX encoder.
 - Every compiled string, result and diagnostic on the home page is real output of `rex` (`cargo build -p rex-cli`) or of the rx
   library. After a compiler change, compile and run the home page's examples again and update what changed, byte counts included.
 - Rex and RX are in flux, and the site says so: RX is based on REXC (compiled Rex) but has diverged, optimized as a data format,
