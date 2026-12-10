@@ -1,0 +1,71 @@
+// What revision would give a Rex action or page: a draft, for the proposal in rex-on-revision.md.
+// Everything here is read-only unless it says `mut`. Host shortcodes start with a capital letter.
+
+type Row = {*: some}
+type Run = {rows: [Row], changes: int, last-insert-rowid: int | none}
+type FetchOptions = {method: str, headers: {*: str}, body: str}
+type FetchResult = {status: int, headers: {*: str}, body: str}
+
+// ── Who's calling: set by the server, never by the page ──────────────────────
+
+// This browser at this address, with no sign-in
+extern _visitor: str
+// Who's signed in, as an id that's theirs in this project only, or none
+extern _user: str | none
+// What to show for them
+extern _name: str | none
+extern _picture: str | none
+// What they signed in with, such as "github"
+extern _provider: str | none
+// true when it's the revision account that owns the project
+extern _owner: bool
+
+// ── The project's SQL actions ────────────────────────────────────────────────
+// Each runs as it does from a page, as the same caller and with its own guards, in a transaction of
+// its own. A Rex action is not one transaction: what must happen together goes in one SQL action.
+
+// The rows of the action's last statement
+extern "Sq" sql(action: str, params: {*: some}) -> [Row]
+// The rows, with how many changed and the last inserted row's id
+extern "Sr" sql.run(action: str, params: {*: some}) -> Run
+
+// ── Answering ────────────────────────────────────────────────────────────────
+
+// The answer's status, 200 unless set
+extern mut status: int
+// Headers on the answer, for a page
+extern mut headers: {mut *: str}
+// Refuse the call, as `-- @require` does: {"error": message, "refused": true}
+extern "Rf" refuse(message: str) -> never
+
+// ── Outside ──────────────────────────────────────────────────────────────────
+
+// Set on the project's page in the dashboard, never in the repository
+extern secrets: {*: str}
+// HTTPS only, to public addresses, with a timeout and a size limit
+extern "Hf" http.fetch(url: str, options: FetchOptions) -> FetchResult
+
+// ── Data and text ────────────────────────────────────────────────────────────
+
+extern "Jp" json.parse(text: str) -> some
+extern "Js" json.stringify(value: some) -> str
+extern "Ch" crypto.hmac(key: str, message: str) -> str
+extern "Cr" crypto.random(bytes: int) -> str
+extern "Tn" time.now() -> int
+extern "Tu" time.uuid() -> str
+
+// ── Pages only ───────────────────────────────────────────────────────────────
+
+// Segments of the address a page's [name] matched: `/articles/[slug].rex` gives `params.slug`.
+// Revision would declare each page's own, so there `params.slug` is a str, not str | none.
+extern params: {*: str}
+// The address's query, `?limit=10` as `query.limit`
+extern query: {*: str}
+extern "Mr" markdown.render(text: str) -> str
+// A file of the project, such as "_content/intro.md", or none
+extern "Fr" file.read(path: str) -> str | none
+// Escapes what's put into it, unless it's marked with html.raw
+extern "Ht" html(parts: [str], ...values: some) -> str
+extern "Hr" html.raw(html: str) -> str
+// The page in the project's `_layout.html`, as a Markdown page is. A title from a row is any value
+extern "Ly" layout(title: some, body: str) -> str
