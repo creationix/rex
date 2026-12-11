@@ -2044,6 +2044,12 @@ impl<'a> TypeEnv<'a> {
         if is_and_or {
             self.push_scope();
         }
+        // The right side of `and` runs only when the left exists: `s and f(s)` passes `s` without none.
+        if op == Some(SyntaxKind::KwAnd) && !rhs_dead {
+            let mut narrowings = Vec::new();
+            self.extract_narrowing_from_child(&children[0], &mut narrowings);
+            self.apply_narrowings(&narrowings);
+        }
         let rhs_type = if rhs_dead {
             self.mark_unreachable_spans(&children[2]);
             Type::Never
@@ -4684,6 +4690,18 @@ mod tests {
         // Reassigning the base forgets it; a dynamic key doesn't narrow a static one
         assert_eq!(errors(&format!("{s}unless s.id do\n  return 1\nend\ns = json.parse(\"{{}}\")\nuse(s.id)")), 1);
         assert_eq!(errors(&format!("{s}k = \"id\"\nunless s.(k) do\n  return 1\nend\nuse(s.id)")), 1);
+    }
+
+    #[test]
+    fn and_narrows_its_right_side() {
+        let schema = parse_rexd("extern h: {*: str}\nextern \"Fe\" f(b: str) -> bool");
+        let errors = |src: &str| check_source(src, &schema).into_iter()
+            .filter(|d| d.kind == DiagnosticKind::Error).count();
+        assert_eq!(errors("s = h.x\nok = s and f(s)\nok"), 0);
+        assert_eq!(errors("s = h.x\nunless s and f(s) do\n  return 1\nend\n2"), 0);
+        assert_eq!(errors("h.x and f(h.x)"), 0);
+        // Only on the right, not after it
+        assert_eq!(errors("s = h.x\nok = s and f(s)\nf(s)"), 1);
     }
 
     #[test]
