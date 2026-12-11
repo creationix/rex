@@ -2,9 +2,14 @@
 // Everything here is read-only unless it says `mut`. Host shortcodes start with a capital letter.
 
 type Row = {*: some}
-type Run = {rows: [Row], changes: int, last-insert-rowid: int | none}
+type Run = {rows: [Row], changes: int, lastInsertRowid: int | none}
 type FetchOptions = {method: str, headers: {*: str}, body: str}
 type FetchResult = {status: int, headers: {*: str}, body: str}
+
+// The project's SQL actions, by name. Revision would write this line for each project from its
+// `_sql/actions/`, as it writes `sql.d.ts` now, so a name must be one of them, written out: a misspelt
+// name, or one computed at run time, is an error on save. These are the examples' own.
+type Action = "article" | "my-cart" | "insert-quiz" | "start-checkout" | "fail-checkout" | "save-checkout" | "mark-paid"
 
 // ── Who's calling: set by the server, never by the page ──────────────────────
 
@@ -23,26 +28,33 @@ extern _owner: bool
 // ── The project's SQL actions ────────────────────────────────────────────────
 // Each runs as it does from a page, as the same caller and with its own guards, in a transaction of
 // its own. A Rex action is not one transaction: what must happen together goes in one SQL action.
+// An action marked `-- @internal` answers only these calls, never a page.
 
 // The rows of the action's last statement
-extern "Sq" sql(action: str, params: {*: some}) -> [Row]
-// The rows, with how many changed and the last inserted row's id
-extern "Sr" sql.run(action: str, params: {*: some}) -> Run
+extern "Sq" sql(action: Action, params: {*: some}) -> [Row]
+// The rows, with how many changed and the last inserted row's id. Not in a page, or in an action
+// called with GET.
+extern "Sr" sql.run(action: Action, params: {*: some}) -> Run
 
 // ── Answering ────────────────────────────────────────────────────────────────
 
 // The answer's status, 200 unless set
 extern mut status: int
-// Headers on the answer, for a page
+// Headers on a page's answer: content-type, cache-control and location only. Never a cookie, or one of
+// revision's own.
 extern mut headers: {mut *: str}
 // Refuse the call, as `-- @require` does: {"error": message, "refused": true}
 extern "Rf" refuse(message: str) -> never
 
-// ── Outside ──────────────────────────────────────────────────────────────────
+// ── Actions only ─────────────────────────────────────────────────────────────
 
-// Set on the project's page in the dashboard, never in the repository
+// The call as it arrived, for a caller that doesn't send JSON, such as a payment provider's webhook
+extern request: {body: str, headers: {*: str}}
+// Set on the project's page in the dashboard, never in the repository. Live values at the project's
+// main address only; every other address gets the test values, or none.
 extern secrets: {*: str}
-// HTTPS only, to public addresses, with a timeout and a size limit
+// HTTPS only, to the hosts revision-config.json lists in "fetch". No redirects followed; a timeout
+// inside the run's 5 seconds; a cap on the answer's size. Not in an action called with GET.
 extern "Hf" http.fetch(url: str, options: FetchOptions) -> FetchResult
 
 // ── Data and text ────────────────────────────────────────────────────────────
@@ -50,6 +62,8 @@ extern "Hf" http.fetch(url: str, options: FetchOptions) -> FetchResult
 extern "Jp" json.parse(text: str) -> some
 extern "Js" json.stringify(value: some) -> str
 extern "Ch" crypto.hmac(key: str, message: str) -> str
+// Compares in a time that doesn't depend on where they differ, for signatures
+extern "Ce" crypto.equal(a: str, b: str) -> bool
 extern "Cr" crypto.random(bytes: int) -> str
 extern "Tn" time.now() -> int
 extern "Tu" time.uuid() -> str
