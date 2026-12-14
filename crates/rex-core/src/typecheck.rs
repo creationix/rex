@@ -3984,15 +3984,35 @@ impl<'a> TypeEnv<'a> {
         }
     }
 
-    /// Check if a block always exits (contains a return statement).
+    /// Check if a block always exits: it has a return, or a call to a function that returns `never`,
+    /// such as a host's `refuse(message)`.
     fn block_always_exits(&self, node: &SyntaxNode) -> bool {
         for child in node.children() {
             match child.kind() {
                 SyntaxKind::ReturnExpr => return true,
+                SyntaxKind::CallExpr if self.call_never_returns(&child) => return true,
                 _ => {}
             }
         }
         false
+    }
+
+    fn call_never_returns(&self, call: &SyntaxNode) -> bool {
+        let children: Vec<_> = non_trivia_children(call).collect();
+        let Some(lparen_idx) = children
+            .iter()
+            .position(|c| as_token_kind(c) == Some(SyntaxKind::LParen))
+        else {
+            return false;
+        };
+        let Some(name) = extract_dotted_name(&children[..lparen_idx]) else {
+            return false;
+        };
+        self.schema
+            .functions
+            .get(name.as_str())
+            .or_else(|| self.inline_functions.get(name.as_str()))
+            .is_some_and(|sig| sig.returns == Type::Never)
     }
 
     fn infer_for(&mut self, node: &SyntaxNode) -> Type {
@@ -4702,6 +4722,20 @@ mod tests {
         assert_eq!(errors("h.x and f(h.x)"), 0);
         // Only on the right, not after it
         assert_eq!(errors("s = h.x\nok = s and f(s)\nf(s)"), 1);
+    }
+
+    #[test]
+    fn a_call_that_never_returns_ends_a_guard() {
+        let schema = parse_rexd(
+            "extern a: str | none\nextern b: str | none\nextern \"Fe\" f(b: str) -> bool\nextern \"Rf\" refuse(m: str) -> never",
+        );
+        let errors = |src: &str| check_source(src, &schema).into_iter()
+            .filter(|d| d.kind == DiagnosticKind::Error).count();
+        assert_eq!(errors("unless a do refuse(\"x\") end\nf(a)"), 0);
+        assert_eq!(errors("unless a and b do refuse(\"x\") end\nf(a)\nf(b)"), 0);
+        assert_eq!(errors("when a do refuse(\"x\") end\nf(a)"), 1);
+        // A call that returns doesn't end the guard
+        assert_eq!(errors("unless a do f(\"x\") end\nf(a)"), 1);
     }
 
     #[test]
