@@ -2,7 +2,8 @@
 // Everything here is read-only unless it says `mut`. Host shortcodes start with a capital letter.
 
 type Row = {*: some}
-type Run = {rows: [Row], changes: int, lastInsertRowid: int | none}
+// lastInsertRowid is 0 when nothing was inserted, as it is from a SQL action
+type Run = {rows: [Row], changes: int, lastInsertRowid: int}
 type FetchOptions = {method: str, headers: {*: str}, body: str}
 type FetchResult = {status: int, headers: {*: str}, body: str}
 
@@ -28,7 +29,9 @@ extern _owner: bool
 // ── The project's SQL actions ────────────────────────────────────────────────
 // Each runs as it does from a page, as the same caller and with its own guards, in a transaction of
 // its own. A Rex action is not one transaction: what must happen together goes in one SQL action.
-// An action marked `-- @internal` answers only these calls, never a page.
+// An action marked `-- @internal` answers only these calls, never a browser. If one fails, as when a
+// `-- @require` refuses or a UNIQUE constraint is broken, the run ends there, and the caller gets that
+// failure as it is.
 
 // The rows of the action's last statement
 extern "Sq" sql(action: Action, params: {*: some}) -> [Row]
@@ -38,17 +41,17 @@ extern "Sr" sql.run(action: Action, params: {*: some}) -> Run
 
 // ── Answering ────────────────────────────────────────────────────────────────
 
-// The answer's status, 200 unless set
-extern mut status: int
-// Headers on a page's answer: content-type, cache-control and location only. Never a cookie, or one of
-// revision's own.
-extern mut headers: {mut *: str}
-// Refuse the call, as `-- @require` does: {"error": message, "refused": true}
+// Refuse the call, as `-- @require` does: 400, {"error": message, "refused": true}
 extern "Rf" refuse(message: str) -> never
+// Fail the call with a status from 400 to 599: {"error": message}. An action's other answers are 200.
+extern "Fl" fail(status: int, message: str) -> never
 
 // ── Actions only ─────────────────────────────────────────────────────────────
 
-// The call as it arrived, for a caller that doesn't send JSON, such as a payment provider's webhook
+// The call as it arrived, for a caller that doesn't send JSON, such as a payment provider's webhook.
+// Only in an action marked `// @raw`, which declares no parameters. Header names are lower-case, and
+// cookie, authorization and what revision's proxy adds (the caller's address among them) are left
+// out. The body is at most 1 MB, and must be UTF-8.
 extern request: {body: str, headers: {*: str}}
 // Set on the project's page in the dashboard, never in the repository. Live values at the project's
 // main address only; every other address gets the test values, or none.
@@ -61,14 +64,22 @@ extern "Hf" http.fetch(url: str, options: FetchOptions) -> FetchResult
 
 extern "Jp" json.parse(text: str) -> some
 extern "Js" json.stringify(value: some) -> str
+// HMAC-SHA256, as lower-case hex
 extern "Ch" crypto.hmac(key: str, message: str) -> str
 // Compares in a time that doesn't depend on where they differ, for signatures
 extern "Ce" crypto.equal(a: str, b: str) -> bool
 extern "Cr" crypto.random(bytes: int) -> str
+// Seconds since 1970
 extern "Tn" time.now() -> int
 extern "Tu" time.uuid() -> str
 
 // ── Pages only ───────────────────────────────────────────────────────────────
+
+// The page's status, 200 unless set
+extern mut status: int
+// Headers on the page's answer: content-type, cache-control and location only. Never a cookie, or one of
+// revision's own. A content-type other than HTML, for a feed or a sitemap, gets no head added.
+extern mut headers: {mut *: str}
 
 // Segments of the address a page's [name] matched: `/articles/[slug].rex` gives `params.slug`.
 // Revision would declare each page's own, so there `params.slug` is a str, not str | none.

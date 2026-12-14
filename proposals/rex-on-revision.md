@@ -1,6 +1,7 @@
 # Rex on revision: a proposal
 
-Draft, 2026-12-10, revised 2026-12-11 after a review against revision's code. Nothing here is decided.
+Draft, 2026-12-10, revised 2026-12-11 and 2026-12-14 after two reviews against revision's code. Nothing here is
+decided.
 
 The idea: make Rex part of revision, as the code a project runs on the server where SQL isn't enough, and prove it by
 porting the rex-serve demo to an ordinary revision project. Revision's server side today is SQL only: migrations, and
@@ -63,11 +64,14 @@ saved = sql.run("insert-quiz", {owner: _user, title: title, questions: json.stri
 
 - **Parameters are the file's own `extern`s**, read-only, with types, and lists and objects arrive as values, not as
   JSON text. The server checks a call against them before it runs. JSON `null` arrives as `none`, so a parameter that's
-  `T | none` may be sent as `null` or left out. One that isn't is refused if it's missing, `null` or of the wrong type.
+  `T | none` may be sent as `null` or left out. One that isn't is refused if it's missing, `null` or of the wrong type,
+  and so is a parameter the file doesn't declare. A GET sends its parameters in the address, as text: an `int`,
+  `float` or `bool` parameter is read from that text, and a list or object parameter can't be sent by GET.
 - **Who's calling** is `_visitor`, `_user`, `_name`, `_picture`, `_provider` and `_owner`, as in SQL, set by the server and
   never by the page.
 - **Guards** are the same comment lines, with `//`: `// @signed-in`, `// @owner`, `// @notify-owner ...`. Under
-  `@signed-in` the checker would know `_user` is a `str`. `-- @require` becomes `refuse(message)`.
+  `@signed-in` the checker would know `_user` is a `str`. A `@notify-owner` line's `{$name}` holes take parameters that
+  are text, numbers or booleans; a list or object there is an error on save. `-- @require` becomes `refuse(message)`.
 - **Data is the project's SQL actions**, called by name with `sql(...)` or `sql.run(...)`, as the same caller and under
   their own guards. The name must be written out: revision would generate the list of the project's actions into its
   `revision.rexd`, as it generates `sql.d.ts` now, so a misspelt name, or one computed at run time, is an error on save.
@@ -79,13 +83,22 @@ saved = sql.run("insert-quiz", {owner: _user, title: title, questions: json.stri
 
 The same as from a SQL action, so the page's code doesn't change when an action moves from one to the other:
 
-- **An answer** is the run's last value, which should be an object. It comes back as the one row:
-  `const [quiz] = await sql("publish-quiz", {...})`, as from a SQL action ending in `INSERT ... RETURNING id`. `run()`
-  gives `{rows: [answer], changes, lastInsertRowid}`, where `changes` counts the run's `sql.run` calls together and
-  `lastInsertRowid` is `null`.
-- **`refuse(message)`** answers `{"error": message, "refused": true}`, exactly as a failed `-- @require` does.
-- **An error of the action's own**, `status = 409` and `return {error: "..."}`, answers with that status and body, so
-  `sql()` throws, as it does on any `{"error": ...}`.
+- **Rows.** The run's last value is the answer. A list of objects is the rows, so
+  `for (const row of await sql("list-quizzes", {}))` works as it does now. An object is one row:
+  `const [quiz] = await sql("publish-quiz", {...})`, as from a SQL action ending in `INSERT ... RETURNING id`. Anything
+  else, a string, a number, `none` or a list of other things, is an error on save: the checker knows what the last value
+  can be. `run()` gives `{rows, changes, lastInsertRowid}`, where `changes` counts the run's `sql.run` calls together
+  and `lastInsertRowid` is 0, as from a SQL action that inserted nothing.
+- **An action doesn't set its status.** It ends in one of three ways: an answer, which is 200; `refuse(message)`, which
+  answers 400 with `{"error": message, "refused": true}`, exactly as a failed `-- @require` does; or
+  `fail(status, message)`, which answers that status, from 400 to 599, with `{"error": message}`. So a returned object
+  is always a row, whatever its fields are called, and `sql()` throws on the other two, as it does on any error.
+- **A SQL action that fails inside the run** ends it, and the caller gets that failure as it is, with the same status
+  and body: a broken `UNIQUE` constraint, or an inner `-- @require` that refuses, reaches the page as it would if the
+  page had called that action itself. If a program needs to handle such a failure itself, a later step can add a form
+  of `sql()` that hands it back instead.
+- **Revision's own refusals are unchanged:** a guard that fails (`@signed-in`, `@owner`) is 403; a POST that isn't from
+  the app's own pages is 403; a POST from the owner's agent is 405.
 - **A failed run** (out of gas or time, or a value missing where one was required) answers 500 with
   `{"error": message}`, and the message names the file and line.
 
@@ -99,9 +112,14 @@ Every SQL action is public, so a Rex action's checks protect nothing if the SQL 
 INSERT INTO quizzes (owner, title, questions) VALUES ($owner, $title, $questions);
 ```
 
-An `@internal` action answers only calls from the project's Rex actions, never a page, and its other guards still
-apply. With it, a Rex action can be the only way to a table, and its checks are the guard. This is the line that makes
-Rex actions worth having, so it comes with them, in phase 1.
+An `@internal` action answers only calls from the project's Rex actions and Rex pages, never a browser, and its other
+guards still apply. Called directly, it answers 403 with a message that names the guard, so an agent that tries learns
+why. `sql.d.ts` leaves it out, and the owner's agent can't call it either; to read what an internal table holds, the
+owner needs an `-- @owner` SELECT of its own.
+
+With it, a Rex action can be the only way to a table, and its checks are the guard. This is the line that makes Rex
+actions worth having, so it comes in the same change as the first Rex action, in phase 1. A Rex page may call an
+`@internal` action that reads, and then the rows are as public as the page makes them.
 
 ### A Rex action is not a transaction
 
@@ -115,7 +133,6 @@ make the call with the intent's id as its idempotency key, then record the resul
 
 ```rex
 checkout = sql.run("start-checkout", {user: _user}).lastInsertRowid
-unless checkout do refuse("Couldn't start the checkout") end
 
 res = http.fetch("https://api.pay.example/v1/checkouts", {
   method: "POST"
@@ -129,27 +146,33 @@ res = http.fetch("https://api.pay.example/v1/checkouts", {
 session = res.status == 200 and json.parse(res.body)
 unless session and session.id and session.url do
   sql.run("fail-checkout", {checkout: checkout})
-  status = 502
-  return {error: "The payment provider didn't answer as expected"}
+  fail(502, "The payment provider didn't answer as expected")
 end
 sql.run("save-checkout", {checkout: checkout, session: `${session.id}`})
 ```
 
 If the run stops after `start-checkout`, its row is the record that it did, and the checkout can be sent again without
 a second payment. Checks that only guard against a race, such as "is this slug taken" before an insert, belong in a
-`UNIQUE` constraint instead, with no Rex at all.
+`UNIQUE` constraint instead, with no Rex at all: when it's broken, the caller gets the constraint's error, as above.
 
 ### Webhooks
 
 A payment provider answers a checkout by calling the project back, with a body of its own and a signature in a header.
-That isn't a JSON call with parameters, so an action also gets `request.body` and `request.headers`, as they arrived
-([`examples/_sql/actions/payment-webhook.rex`](examples/_sql/actions/payment-webhook.rex)):
+That isn't a JSON call with parameters, so an action marked `// @raw` gets the call as it arrived, in `request.body` and
+`request.headers`, and declares no parameters; `request` anywhere else is an error on save. Every other action keeps
+its parameters checked ([`examples/_sql/actions/payment-webhook.rex`](examples/_sql/actions/payment-webhook.rex)):
 
 ```rex
+// @raw
 key = secrets.pay-webhook
 sent = request.headers.x-signature
-unless key and sent and crypto.equal(crypto.hmac(key, request.body), sent) do
+stamp = request.headers.x-timestamp
+unless key and sent and stamp and crypto.equal(crypto.hmac(key, `${stamp}.${request.body}`), sent) do
   refuse("The signature doesn't match")
+end
+at = isInteger(json.parse(stamp))
+unless at and time.now() - at <= 300 do
+  refuse("The delivery is more than five minutes old")
 end
 event = json.parse(request.body)
 when event.type == "checkout.completed" do
@@ -158,7 +181,16 @@ end
 {ok: true}
 ```
 
-`mark-paid` is `@internal`, so the signature check can't be stepped around.
+- **What's signed** is the time and the body together, and the time is checked, so a delivery recorded once can't be
+  played back later. `crypto.hmac` is HMAC-SHA256, as lower-case hex, and `crypto.equal` compares in a time that doesn't
+  depend on where two strings differ.
+- **Providers send the same event more than once,** so `mark-paid` must change nothing the second time. It's
+  `@internal`, so the signature check can't be stepped around.
+- **`request.headers`** has lower-case names, and leaves out `cookie` and `authorization`, which carry the address's
+  sign-in, and everything revision's proxy adds, the caller's IP address among them: revision gives apps neither IP
+  addresses nor email addresses. The body is capped, and a body that isn't UTF-8 is refused.
+- **Revision's rule against POSTs from other sites lets webhooks through as it is:** a call with no `Origin` and no
+  `Sec-Fetch-Site` header is a server's, as `curl`'s is. A browser's POST from another site is still refused.
 
 ## Why Rex doesn't write SQL
 
@@ -200,19 +232,35 @@ layout(article.title, html`
 
 - **Where it fits in addresses:** `/guide` already finds `guide.html`, then `guide.md`; `guide.rex` comes next. The source
   itself stays served at its own name, as every file is.
-- **`[name]` segments** are new to revision. A real file always comes first: `/articles/index.html`, if there is one,
-  answers `/articles/index`, not `[slug].rex`. Between two patterns, the one with fewer `[name]` segments wins. Revision
-  would declare `params` per page from its path, so in `[slug].rex`, `params.slug` is a `str`.
+- **`[name]` segments** are new to revision, and come last. For `/articles/x`, the order is `x.html`, `x.md`, `x.rex`,
+  then a real folder `x` (its `index.html`, `index.md` or `index.rex`), and only then `[slug].rex`. A folder with no
+  index stays the error page it is today, and doesn't fall through to the pattern.
+- **What a `[name]` never matches:** a segment with a dot in it, as revision's clean addresses already apply only to a
+  last segment with no extension, so `/articles/missing.png` is still not found and a root `[page].rex` doesn't answer
+  `/robots.txt`; a segment that starts with `_` or `.`; anything `revision-config.json` excludes; and an empty segment,
+  so `/articles/` isn't a slug. `/_revision/...` is revision's own, decided before any pattern is tried.
+- **Between two patterns,** the one with fewer `[name]` segments wins, and between two with as many, the one whose first
+  literal segment comes earlier: for `/a/x`, `a/[b].rex` over `[a]/x.rex`.
+- **`params`** are percent-decoded, and a decoded `/` is refused. Revision would declare them per page from its path, so
+  in `[slug].rex`, `params.slug` is a `str`. The pattern's own address, `/articles/[slug]`, runs the page with that
+  slug like any other; the source is at `/articles/[slug].rex`.
 - **`layout(title, body)`** puts the page in the project's `_layout.html`, as a Markdown page is.
 - **`html`** is a tag that escapes everything put into it unless it's marked with `html.raw`.
 - **Pages only read.** A page may call SQL actions that only read, and doesn't get `http.fetch`, secrets, `sql.run` or
   `request`. So a page is cheap and can't change anything when a link is followed. Anything that changes data is an
   action, which the page's script calls.
+- **`status`** is the page's to set, 200 unless it does, and a 404 a page sets counts as a 404.
 - **Caching:** a page that reads none of `_visitor`, `_user` or the rest is the same for everyone, and can be cached like
   any page; revision's service worker can keep the last one, so a page seen once still opens offline. A page that reads
-  them differs per caller, so it's cached privately, in that browser only, and never shared.
+  them differs per caller: it's cached privately, never shared, and the service worker doesn't keep it at all, so the
+  next person on a shared browser can't see it after a sign-out.
+- **Validators:** a static file's ETag comes from the file, but a page's content comes from data, so its ETag comes from
+  the answer's bytes, and checking that it's still current means running the page.
+- **HEAD** runs the page and leaves out the body, as revision answers HEAD for any file.
 - **Headers:** a page may set `content-type`, `cache-control` and `location`, and nothing else: never a cookie, and never
-  one of the security headers revision sets.
+  one of the security headers revision sets. A content type other than HTML, for a feed or a sitemap, is allowed, and
+  then revision adds no head to it.
+- **Views** are counted under the pattern, `/articles/[slug]`, so a crawler trying made-up slugs can't fill the table.
 
 ## Secrets and other services
 
@@ -263,8 +311,8 @@ Revision's server is to be rewritten in Rust, and this plans for that server:
   interpreter has no `unsafe` code, which is true today.
 - **Checking happens in revision.** On save, the agent asks revision to check the changed files, so the check is always
   the server's own Rex, and the agent needs nothing new.
-- **The wasm build stays** for where there's no Rust, the browser above all, and gives the same answers as the native
-  build: the language's spec examples run against both.
+- **The wasm build stays,** for the browser and wherever else Rust isn't the host, and gives the same answers as the
+  native build: the language's spec examples run against both.
 
 If phase 1 is to come before the rewrite, it would run on today's server with the wasm build. There, `sql()` and fetch
 are asynchronous, so Rex would have to pause at a call to the host and resume with its answer, which it can't do yet.
@@ -273,10 +321,11 @@ That work would be thrown away with the rewrite, so it's better to land Rex in t
 ## Checking, deploying and versions
 
 - **On each save**, revision checks every changed `.rex` file against `revision.rexd`, and the agent prints the errors as
-  it prints anything else. At a session's address, a file with errors answers 500 with its first error, and the last
-  good version of a changed file keeps running until it's fixed: rex-serve does both today.
+  it prints anything else. At a session's address, a file with errors answers 500 with its first error, until it's
+  fixed. A session is where the agent wants to see it, and an older version that went on working would hide it.
 - **On a push**, a file with errors stops the deploy, as a changed migration does, and the address keeps what it served.
-  So a deploy never serves code that didn't check.
+  The same check runs however code reaches an address: a push to revision, a push to GitHub that revision fetches, or a
+  publish through the site's edit API. So a deploy never serves code that didn't check.
 - **Versions:** Rex is pre-1.0 and changing; this week alone, host shortcodes became capitalised and middleware data
   moved to `locals`. A deploy is compiled once and keeps its compiled form. But every commit's address keeps serving, so
   pinning a Rex version per commit would mean revision carries every Rex it ever shipped. Instead, compiled Rex gets a
@@ -306,11 +355,12 @@ rex-serve, would be rewritten to explain the same ideas on revision.
 
 ## Phases
 
-1. **Rex actions,** without secrets or `http.fetch`: parameters, guards, `sql()` with names checked, `refuse()`,
-   `-- @internal`, answers as above, and GETs that only read. Useful at once for checks SQL is awkward at.
-2. **Pages,** with `[name]` segments, `layout()`, private caching and the header list. Pages only read, hold no secrets
+1. **Rex actions,** without secrets or `http.fetch`: parameters, guards, `sql()` with names checked, `refuse()` and
+   `fail()`, `-- @internal`, answers and failures as above, and GETs that only read. Useful at once for checks SQL is
+   awkward at.
+2. **Pages,** with `[name]` segments and their address rules, `layout()`, private caching and the header list. Pages only read, hold no secrets
    and reach nothing outside, so they're the lower-risk half, and the demo port needs them.
-3. **Secrets, `http.fetch` and webhooks,** with the host list, test values away from main, and `request`. Nearly all the
+3. **Secrets, `http.fetch` and webhooks,** with the host list, test values away from main, and `// @raw`. Nearly all the
    work against abuse is here.
 
 ## What Rex needs first
@@ -324,10 +374,12 @@ rex-serve, would be rewritten to explain the same ideas on revision.
 - **Parameters by action name.** The checker already holds names to a list of literals, as in `revision.rexd`'s
   `Action`. To check each action's parameters too, a domain would need to give `sql` a signature per name. Until then,
   revision checks them at publish.
+- **The type of an action's answer,** from the checker to revision, so an action whose last value isn't an object or a
+  list of objects is an error on save.
 - **The same answers from native and wasm:** run `docs/spec-by-example.md` against both builds.
-- **Known checker gaps:** this week's fixes closed several (narrowing through `s.id` and on the right of `and`, a
-  string's `size`, an object with a field that may be missing passed as a map, branch merges). Expect more of that kind
-  while Rex is pre-1.0.
+- **Known checker gaps:** recent fixes closed several (narrowing through `s.id`, on the right of `and`, and after a
+  guard that ends in `refuse()`; a string's `size`; an object with a field that may be missing passed as a map; branch
+  merges). Expect more of that kind while Rex is pre-1.0.
 
 ## Open questions
 
@@ -335,6 +387,3 @@ rex-serve, would be rewritten to explain the same ideas on revision.
 - **Shared code:** there's no `_middleware.rex` for actions, as hidden code that runs first breaks "read one file to know
   what it checks". If checks repeat too much, a later step could add an include by name, visible in the file that uses
   it.
-- **The answer as one row:** is that the right fit, or should a Rex action have an answer shape of its own?
-- **`request`:** should every action get it, or only one that says it takes a raw body, so that the others keep their
-  parameters checked?
