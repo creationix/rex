@@ -172,6 +172,7 @@ jobs:
         with:
           node-version: lts/*
           check-latest: true
+          registry-url: https://registry.npmjs.org
       - name: Publish the released package to npm
         env:
           GH_TOKEN: ${{ github.token }}
@@ -179,8 +180,9 @@ jobs:
         run: |
           case "$VERSION" in
             *[!0-9A-Za-z.-]*|'') echo "::error::'$VERSION' is no version"; exit 1 ;;
-            # As for the stores. npm would also make a prerelease the latest version.
-            *-*) echo "$VERSION is a prerelease: not published"; exit 0 ;;
+            # A prerelease mustn't become the version npm installs by default.
+            *-*) tag=next ;;
+            *) tag=latest ;;
           esac
           if [ "$(npm view "@creationix/rex@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
             echo "$VERSION is already on npm"
@@ -189,4 +191,4 @@ jobs:
           gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir release \
             --pattern "creationix-rex-$VERSION.tgz" --pattern SHA256SUMS
           (cd release && sha256sum --check --ignore-missing SHA256SUMS)
-          npm publish "./release/creationix-rex-$VERSION.tgz" --access public
+          npm publish "./release/creationix-rex-$VERSION.tgz" --access public --tag "$tag"
