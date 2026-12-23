@@ -4,30 +4,50 @@
 	"injectionSelector": "L:text.html.markdown, L:source.gfm",
 	"patterns": [
 		{
-			"begin": "(^|\\G)(\\s*)(`{3,}|~{3,})\\s*(?i:(rex))\\s*$",
+			"begin": "(^|\\G)(\\s*)(`{3,}|~{3,})\\s*(?i:(rexd?))\\s*$",
 			"end": "(^|\\G)(\\2)(\\3)\\s*$",
 			"beginCaptures": {
-				"3": { "name": "punctuation.definition.markdown" },
-				"4": { "name": "fenced_code.block.language.markdown" }
+				"3": {
+					"name": "punctuation.definition.markdown"
+				},
+				"4": {
+					"name": "fenced_code.block.language.markdown"
+				}
 			},
 			"endCaptures": {
-				"3": { "name": "punctuation.definition.markdown" }
+				"3": {
+					"name": "punctuation.definition.markdown"
+				}
 			},
 			"contentName": "meta.embedded.block.rex",
-			"patterns": [{ "include": "source.rex" }]
+			"patterns": [
+				{
+					"include": "source.rex"
+				}
+			]
 		},
 		{
-			"begin": "(^|\\G)(\\s*)(`{3,}|~{3,})\\s*(?i:(rext))\\s*$",
+			"begin": "(^|\\G)(\\s*)(`{3,}|~{3,})\\s*(?i:(rext|rexc|rx))\\s*$",
 			"end": "(^|\\G)(\\2)(\\3)\\s*$",
 			"beginCaptures": {
-				"3": { "name": "punctuation.definition.markdown" },
-				"4": { "name": "fenced_code.block.language.markdown" }
+				"3": {
+					"name": "punctuation.definition.markdown"
+				},
+				"4": {
+					"name": "fenced_code.block.language.markdown"
+				}
 			},
 			"endCaptures": {
-				"3": { "name": "punctuation.definition.markdown" }
+				"3": {
+					"name": "punctuation.definition.markdown"
+				}
 			},
 			"contentName": "meta.embedded.block.rext",
-			"patterns": [{ "include": "source.rext" }]
+			"patterns": [
+				{
+					"include": "source.rext"
+				}
+			]
 		}
 	]
 }

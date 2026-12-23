@@ -2,7 +2,7 @@
 	"name": "rex-vscode",
 	"displayName": "Rex",
 	"description": "Rex language support for Visual Studio Code",
-	"version": "0.9.0",
+	"version": "0.10.0",
 	"publisher": "creationix",
 	"icon": "img/rex-icon-dark.png",
 	"repository": {
@@ -18,22 +18,27 @@
 		"Programming Languages"
 	],
 	"activationEvents": [
-		"onLanguage:rext",
-		"onLanguage:markdown",
-		"onCommand:rex.runFile"
+		"onLanguage:markdown"
 	],
 	"contributes": {
 		"commands": [
 			{
 				"command": "rex.runFile",
-				"title": "Rex: Run Current File",
+				"title": "Run Current File",
+				"category": "Rex",
+				"icon": "$(play)"
+			},
+			{
+				"command": "rex.restartServer",
+				"title": "Restart Language Server",
 				"category": "Rex"
 			}
 		],
 		"menus": {
 			"commandPalette": [
 				{
-					"command": "rex.runFile"
+					"command": "rex.runFile",
+					"when": "resourceExtname == .rex"
 				}
 			],
 			"editor/title": [
@@ -64,9 +69,11 @@
 			{
 				"id": "rext",
 				"aliases": [
-					"Rex Bytecode"
+					"Rex Bytecode",
+					"rexc"
 				],
 				"extensions": [
+					".rexc",
 					".rext"
 				],
 				"configuration": "./rext-language-configuration.json"
@@ -74,7 +81,8 @@
 			{
 				"id": "rx",
 				"aliases": [
-					"RX Binary"
+					"RX Data",
+					"rx"
 				],
 				"extensions": [
 					".rx"
@@ -91,12 +99,12 @@
 			"properties": {
 				"rex.domainFile": {
 					"type": "string",
-					"description": "Path to the .rexd domain interface file. Auto-discovered from workspace if not set.",
+					"description": "Path to the .rexd domain file every .rex file is checked against, from the workspace's folder if relative. If not set, each file uses the nearest .rexd above it.",
 					"default": ""
 				},
 				"rex.path": {
 					"type": "string",
-					"description": "Path to the rex binary. Uses PATH if not set.",
+					"description": "Path to the rex command. If not set: a build in the workspace, ~/.cargo/bin, then your shell's PATH.",
 					"default": ""
 				}
 			}
@@ -119,30 +127,48 @@
 			{
 				"language": "rex",
 				"scopes": {
-					"variable": ["variable.other.rex"],
-					"property": ["support.type.property-name.rex"],
-					"function": ["entity.name.function.rex"],
-					"function.defaultLibrary": ["support.function.rex"],
-					"type": ["entity.name.type.rex"],
-					"parameter": ["variable.parameter.rex"]
+					"variable": [
+						"variable.other.rex"
+					],
+					"property": [
+						"support.type.property-name.rex"
+					],
+					"function": [
+						"entity.name.function.rex"
+					],
+					"function.defaultLibrary": [
+						"support.function.rex"
+					],
+					"type": [
+						"entity.name.type.rex"
+					],
+					"parameter": [
+						"variable.parameter.rex"
+					]
 				}
 			},
 			{
 				"language": "rext",
 				"scopes": {
-					"property": ["support.type.property-name.rext"]
+					"property": [
+						"support.type.property-name.rext"
+					]
 				}
 			},
 			{
 				"language": "rx",
 				"scopes": {
-					"property": ["support.type.property-name.rx"]
+					"property": [
+						"support.type.property-name.rx"
+					]
 				}
 			},
 			{
 				"language": "markdown",
 				"scopes": {
-					"property": ["support.type.property-name"]
+					"property": [
+						"support.type.property-name"
+					]
 				}
 			}
 		],
@@ -191,18 +217,23 @@
 		]
 	},
 	"scripts": {
-		"build:extension": "npx esbuild src/extension.ts --bundle --outfile=dist/extension.js --format=cjs --platform=node --external:vscode --target=node18",
-		"build": "bun run build:extension",
+		"build": "esbuild src/extension.ts --bundle --minify --outfile=dist/extension.js --format=cjs --platform=node --external:vscode --target=node18",
+		"check": "tsc --noEmit",
 		"test": "bun test",
-		"package": "bun run build && bunx @vscode/vsce package --no-dependencies",
-		"reinstall": "bun run package && code --install-extension ./rex-vscode-0.9.0.vsix --force",
-		"publish": "bun run build && bunx @vscode/vsce publish --no-dependencies"
+		"package": "bun run check && bun run build && bunx @vscode/vsce@4.1.1 package --no-dependencies --out rex-vscode.vsix",
+		"reinstall": "bun run package && code --install-extension rex-vscode.vsix --force"
 	},
 	"dependencies": {
 		"vscode-languageclient": "^9.0.0"
 	},
 	"devDependencies": {
-		"@types/vscode": "^1.75.0"
+		"@types/bun": "^1.5.0",
+		"@types/node": "^26.6.12",
+		"@types/vscode": "^1.75.0",
+		"esbuild": "^0.28.2",
+		"typescript": "^7.1.2",
+		"vscode-oniguruma": "^2.0.1",
+		"vscode-textmate": "^9.4.1"
 	},
 	"private": true
 }

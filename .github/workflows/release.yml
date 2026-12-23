@@ -1,0 +1,81 @@
+name: Release
+
+# Releases the VS Code extension: pushing a tag such as v0.10.0, which must match the version in
+# packages/vscode-rex/package.json, makes a GitHub release with the .vsix and its checksum, then
+# publishes that .vsix to the Marketplace. There is no token: the Marketplace trusts this
+# repository and this file's name (https://revision.studio/usage/deploy.md, "VS Code extensions").
+#
+# To retry a failed upload, run this by hand with the released version: only the Marketplace job runs.
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A released version to publish to the Marketplace, such as 0.10.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: GitHub release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: packages/vscode-rex
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+      - name: Check the version
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME doesn't match package.json version $version"
+            exit 1
+          fi
+      - run: bun install --frozen-lockfile
+      - run: bun test
+      - run: bun run package
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file="rex-vscode-${GITHUB_REF_NAME#v}.vsix"
+          mv rex-vscode.vsix "$file"
+          sha256sum "$file" > SHA256SUMS
+          prerelease=""
+          case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" "$file" SHA256SUMS --verify-tag --generate-notes \
+            --title "Rex for VS Code ${GITHUB_REF_NAME#v}" $prerelease
+
+  marketplace:
+    name: Marketplace
+    needs: release
+    if: ${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Publish the released .vsix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION:-$GITHUB_REF_NAME}"
+          version="${version#v}"
+          case "$version" in *-*) echo "$version is a prerelease: not published"; exit 0 ;; esac
+          gh release download "v$version" --repo "$GITHUB_REPOSITORY" --pattern "rex-vscode-$version.vsix" --pattern SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath "rex-vscode-$version.vsix" --skip-duplicate

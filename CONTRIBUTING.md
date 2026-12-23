@@ -46,6 +46,7 @@ rex lsp                                  # start language server
 
 ```sh
 bun test                # run extension tests
+bun run check           # check its types
 bun run build           # build extension
 bun run reinstall       # install extension locally
 ```
@@ -74,9 +75,12 @@ The compiler pipeline lives in `crates/rex-core`:
 
 ### VS Code extension
 
-From `packages/vscode-rex`:
+Set the version in `packages/vscode-rex/package.json`, commit, then push a tag that matches it:
 
 ```sh
-bun run package    # create .vsix
-bun run publish    # publish to marketplace
+git tag v0.10.0
+git push origin v0.10.0
 ```
+
+`.github/workflows/release.yml` tests it, makes a GitHub release with the `.vsix`, and publishes that to the Marketplace by
+trusted publishing, with no token. If only the upload failed, run the workflow by hand with the released version.
