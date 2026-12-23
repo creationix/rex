@@ -1,109 +1,148 @@
 name: Release
 
-# Releases the VS Code extension: pushing a tag such as v0.10.0, which must match the version in
-# packages/vscode-rex/package.json, makes a GitHub release with the .vsix and its checksum, then
-# publishes that .vsix to the VS Code Marketplace and Open VSX. There is no token: each has a trusted
-# publisher for this repository and the workflow release.yml, with no environment, so these jobs
-# stay in this file under this name:
+# Publishes a GitHub release with the VS Code extension, and publishes the extension to the VS Code
+# Marketplace and Open VSX. Either push a tag like v0.10.0 that matches the version in
+# packages/vscode-rex/package.json, or run this workflow by hand on a branch: it then releases that
+# branch's version and creates the tag itself.
+#
+# Both stores take the extension by trusted publishing: GitHub vouches for this workflow, and no token
+# is kept that could expire. Each has a policy for this repository and the workflow release.yml, with
+# no environment, which is why the upload stays in this file under this name:
 #   https://marketplace.visualstudio.com/manage (Trusted Publishing)
 #   https://open-vsx.org/user-settings/trusted-publishers
+# Open VSX registers a publisher per extension, and only for one it already has: the first version of
+# a new extension is uploaded there by hand.
 #
-# To retry a failed upload, run this by hand with the released version: only the two uploads run,
-# and a version that's already there is skipped.
+# Run by hand with a version, the workflow only publishes that release's extension to both stores, for
+# one whose upload failed: gh workflow run release.yml -f version=0.10.0
 on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
       version:
-        description: A released version to publish to the Marketplace and Open VSX, such as 0.10.0
-        required: true
+        description: Only publish the extension of this release to the Marketplace and Open VSX, as 0.10.0. Empty releases the branch.
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
-  release:
-    name: GitHub release
-    if: github.event_name == 'push'
+  build:
+    name: Build
+    if: ${{ !inputs.version }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     defaults:
       run:
         working-directory: packages/vscode-rex
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: lts/*
+          check-latest: true
+      - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - name: Check the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(node -p 'require("./package.json").version')
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::tag $GITHUB_REF_NAME doesn't match package.json version $version"
-            exit 1
+          expected=$(node -p 'require("./package.json").version')
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [ "$version" != "$expected" ]; then
+              echo "::error::tag $GITHUB_REF_NAME doesn't match package.json version $expected"
+              exit 1
+            fi
+          else
+            version="$expected"
+            if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "::error::v$version is already released; bump the version in packages/vscode-rex/package.json"
+              exit 1
+            fi
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: bun install --frozen-lockfile
       - run: bun test
-      - run: bun run package
-      - name: Create the release
+      - name: Package the extension
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Packaging checks the types and builds first.
+          bun run package
+          mkdir release
+          mv rex-vscode.vsix "release/rex-vscode-$VERSION.vsix"
+          (cd release && sha256sum "rex-vscode-$VERSION.vsix" > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: packages/vscode-rex/release/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          file="rex-vscode-${GITHUB_REF_NAME#v}.vsix"
-          mv rex-vscode.vsix "$file"
-          sha256sum "$file" > SHA256SUMS
           prerelease=""
-          case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" "$file" SHA256SUMS --verify-tag --generate-notes \
-            --title "Rex for VS Code ${GITHUB_REF_NAME#v}" $prerelease
+          case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          # A pushed tag already exists; a manual run creates it at this commit.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then target="--verify-tag"; else target="--target $GITHUB_SHA"; fi
+          gh release create "v$VERSION" "release/rex-vscode-$VERSION.vsix" release/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Rex for VS Code $VERSION" \
+            --generate-notes \
+            $target $prerelease
 
-  marketplace:
-    name: Marketplace
-    needs: release
-    if: ${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}
+  # One job per store, so one that fails doesn't keep the other, and each is re-run alone.
+  # Both publish the .vsix of the GitHub release, checked against its SHA256SUMS, and skip
+  # a version already there. Trusted publishing: no token, so keep this job in release.yml.
+  upload:
+    name: ${{ matrix.store }}
+    needs: [build, publish]
+    if: ${{ !cancelled() && (inputs.version || needs.publish.result == 'success') }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { store: Marketplace, publish: '@vscode/vsce@4.1.1 publish --oidc' }
+          - { store: Open VSX, publish: 'ovsx@1.5.0 publish --trusted-publishing' }
     permissions:
       contents: read
-      id-token: write
+      id-token: write   # GitHub's token for this run, which the store exchanges
     steps:
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - name: Publish the released .vsix
+          node-version: lts/*
+          check-latest: true
+      - name: Publish the released extension to ${{ matrix.store }}
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_VERSION: ${{ inputs.version }}
+          PUBLISH: ${{ matrix.publish }}
+          VERSION: ${{ inputs.version || needs.build.outputs.version }}
         run: |
-          version="${INPUT_VERSION:-$GITHUB_REF_NAME}"
-          version="${version#v}"
-          case "$version" in *-*) echo "$version is a prerelease: not published"; exit 0 ;; esac
-          gh release download "v$version" --repo "$GITHUB_REPOSITORY" --pattern "rex-vscode-$version.vsix" --pattern SHA256SUMS
-          sha256sum --check --strict SHA256SUMS
-          npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath "rex-vscode-$version.vsix" --skip-duplicate
-
-  openvsx:
-    name: Open VSX
-    needs: release
-    if: ${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Publish the released .vsix
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          version="${INPUT_VERSION:-$GITHUB_REF_NAME}"
-          version="${version#v}"
-          case "$version" in *-*) echo "$version is a prerelease: not published"; exit 0 ;; esac
-          gh release download "v$version" --repo "$GITHUB_REPOSITORY" --pattern "rex-vscode-$version.vsix" --pattern SHA256SUMS
-          sha256sum --check --strict SHA256SUMS
-          npx --yes ovsx@1.5.0 publish "rex-vscode-$version.vsix" --trusted-publishing --skip-duplicate
+          case "$VERSION" in
+            *[!0-9A-Za-z.-]*|'') echo "::error::'$VERSION' is no version"; exit 1 ;;
+            # Neither store takes prerelease versions.
+            *-*) echo "$VERSION is a prerelease: not published"; exit 0 ;;
+          esac
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir release \
+            --pattern "rex-vscode-$VERSION.vsix" --pattern SHA256SUMS
+          (cd release && sha256sum --check --ignore-missing SHA256SUMS)
+          # The credential lasts minutes and GitHub's token is exchanged once, so it's asked for here.
+          npx --yes $PUBLISH --packagePath "release/rex-vscode-$VERSION.vsix" --skip-duplicate
