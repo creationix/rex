@@ -2,17 +2,21 @@ name: Release
 
 # Releases the VS Code extension: pushing a tag such as v0.10.0, which must match the version in
 # packages/vscode-rex/package.json, makes a GitHub release with the .vsix and its checksum, then
-# publishes that .vsix to the Marketplace. There is no token: the Marketplace trusts this
-# repository and this file's name (https://revision.studio/usage/deploy.md, "VS Code extensions").
+# publishes that .vsix to the VS Code Marketplace and Open VSX. There is no token: each has a trusted
+# publisher for this repository and the workflow release.yml, with no environment, so these jobs
+# stay in this file under this name:
+#   https://marketplace.visualstudio.com/manage (Trusted Publishing)
+#   https://open-vsx.org/user-settings/trusted-publishers
 #
-# To retry a failed upload, run this by hand with the released version: only the Marketplace job runs.
+# To retry a failed upload, run this by hand with the released version: only the two uploads run,
+# and a version that's already there is skipped.
 on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
       version:
-        description: A released version to publish to the Marketplace, such as 0.10.0
+        description: A released version to publish to the Marketplace and Open VSX, such as 0.10.0
         required: true
 
 permissions:
@@ -79,3 +83,27 @@ jobs:
           gh release download "v$version" --repo "$GITHUB_REPOSITORY" --pattern "rex-vscode-$version.vsix" --pattern SHA256SUMS
           sha256sum --check --strict SHA256SUMS
           npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath "rex-vscode-$version.vsix" --skip-duplicate
+
+  openvsx:
+    name: Open VSX
+    needs: release
+    if: ${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Publish the released .vsix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION:-$GITHUB_REF_NAME}"
+          version="${version#v}"
+          case "$version" in *-*) echo "$version is a prerelease: not published"; exit 0 ;; esac
+          gh release download "v$version" --repo "$GITHUB_REPOSITORY" --pattern "rex-vscode-$version.vsix" --pattern SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          npx --yes ovsx@1.5.0 publish "rex-vscode-$version.vsix" --trusted-publishing --skip-duplicate

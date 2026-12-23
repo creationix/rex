@@ -82,5 +82,5 @@ git tag v0.10.0
 git push origin v0.10.0
 ```
 
-`.github/workflows/release.yml` tests it, makes a GitHub release with the `.vsix`, and publishes that to the Marketplace by
-trusted publishing, with no token. If only the upload failed, run the workflow by hand with the released version.
+`.github/workflows/release.yml` tests it, makes a GitHub release with the `.vsix`, and publishes that to the Marketplace and
+Open VSX by trusted publishing, with no token. If an upload failed, run the workflow by hand with the released version.
