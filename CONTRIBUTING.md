@@ -4,6 +4,7 @@
 
 ```
 crates/              — Rust compiler, LSP, interpreter, WASM, node bindings
+packages/rex         — @creationix/rex on npm: the compiler as WebAssembly
 packages/vscode-rex  — VS Code extension: syntax highlighting, LSP client
 packages/rex-ts      — TypeScript tagged template utilities for Rex
 examples/            — example programs (fibonacci, primes, gradebook, etc.)
@@ -68,20 +69,26 @@ The compiler pipeline lives in `crates/rex-core`:
 | What changed | What to run |
 |---|---|
 | Rust compiler (parser, lowerer, typechecker) | `cargo test -p rex-core` |
+| npm package | `npm test` in `packages/rex` |
 | VS Code grammar or extension | `bun test` and `bun run build` in `packages/vscode-rex` |
 | After installing new rex binary | `cargo install --path crates/rex-cli` |
 
 ## Publishing
 
-### VS Code extension
+### VS Code extension and npm package
 
-Set the version in `packages/vscode-rex/package.json`, commit, then push a tag that matches it:
+They share a version. Set it in `packages/vscode-rex/package.json` and `packages/rex/package.json`, commit, then push a tag
+that matches it:
 
 ```sh
-git tag v0.10.0
-git push origin v0.10.0
+git tag v0.11.0
+git push origin v0.11.0
 ```
 
-`.github/workflows/release.yml` tests it, makes a GitHub release with the `.vsix`, and publishes that to the Marketplace and
-Open VSX by trusted publishing, with no token. Running the workflow by hand on a branch does the same, and makes the tag
-itself. If an upload failed, publish that release again with `gh workflow run release.yml -f version=0.10.0`.
+`.github/workflows/release.yml` tests both, makes a GitHub release with the files, and publishes the extension to the
+Marketplace and Open VSX and the package to npm by trusted publishing, with no token. Running the workflow by hand on a
+branch does the same, and makes the tag itself. If an upload failed, publish that release again with
+`gh workflow run release.yml -f version=0.11.0`.
+
+The npm package has the WebAssembly in `site/rex/`: after a compiler change, run `crates/rex-wasm/build-site.sh` before a
+release.

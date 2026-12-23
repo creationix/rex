@@ -169,6 +169,7 @@ For a detailed review of what worked well during development, see [rex-serve/REV
 
 | Package | Description |
 |---|---|
+| [rex](packages/rex) | `@creationix/rex` on npm: the compiler, checker and interpreter as WebAssembly |
 | [vscode-rex](packages/vscode-rex) | VS Code extension (LSP client, syntax highlighting) |
 | [rex-ts](packages/rex-ts) | TypeScript tagged template utilities for Rex |
 

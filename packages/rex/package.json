@@ -1,0 +1,31 @@
+{
+	"name": "@creationix/rex",
+	"version": "0.11.0",
+	"description": "The Rex compiler, type checker and interpreter, as WebAssembly for Node, Bun and browsers",
+	"keywords": ["rex", "compiler", "typechecker", "interpreter", "bytecode", "wasm"],
+	"type": "module",
+	"types": "./index.d.ts",
+	"exports": {
+		".": {
+			"types": "./index.d.ts",
+			"node": "./node.js",
+			"bun": "./node.js",
+			"default": "./browser.js"
+		}
+	},
+	"files": ["index.js", "index.d.ts", "node.js", "browser.js", "rex_wasm.js", "rex_wasm_bg.wasm"],
+	"engines": { "node": ">=18" },
+	"scripts": {
+		"build": "cp ../../site/rex/rex_wasm.js ../../site/rex/rex_wasm_bg.wasm .",
+		"test": "bun run build && bun test && node smoke.mjs",
+		"prepack": "npm run build"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/creationix/rex.git",
+		"directory": "packages/rex"
+	},
+	"homepage": "https://github.com/creationix/rex/tree/main/packages/rex#readme",
+	"license": "MIT",
+	"publishConfig": { "access": "public" }
+}

@@ -1,27 +1,29 @@
 name: Release
 
-# Publishes a GitHub release with the VS Code extension, and publishes the extension to the VS Code
-# Marketplace and Open VSX. Either push a tag like v0.10.0 that matches the version in
-# packages/vscode-rex/package.json, or run this workflow by hand on a branch: it then releases that
-# branch's version and creates the tag itself.
+# Publishes a GitHub release with the VS Code extension and the npm package @creationix/rex, then
+# publishes the extension to the VS Code Marketplace and Open VSX, and the package to npm. They share
+# a version. Either push a tag like v0.11.0 that matches the version in packages/vscode-rex and
+# packages/rex, or run this workflow by hand on a branch: it then releases that branch's version and
+# creates the tag itself.
 #
-# Both stores take the extension by trusted publishing: GitHub vouches for this workflow, and no token
-# is kept that could expire. Each has a policy for this repository and the workflow release.yml, with
-# no environment, which is why the upload stays in this file under this name:
+# All three take it by trusted publishing: GitHub vouches for this workflow, and no token is kept that
+# could expire. Each has a policy for this repository and the workflow release.yml, with no
+# environment, which is why the uploads stay in this file under this name:
 #   https://marketplace.visualstudio.com/manage (Trusted Publishing)
 #   https://open-vsx.org/user-settings/trusted-publishers
+#   https://www.npmjs.com/package/@creationix/rex/access
 # Open VSX registers a publisher per extension, and only for one it already has: the first version of
 # a new extension is uploaded there by hand.
 #
-# Run by hand with a version, the workflow only publishes that release's extension to both stores, for
-# one whose upload failed: gh workflow run release.yml -f version=0.10.0
+# Run by hand with a version, the workflow only publishes that release's files, for one whose upload
+# failed: gh workflow run release.yml -f version=0.11.0
 on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
       version:
-        description: Only publish the extension of this release to the Marketplace and Open VSX, as 0.10.0. Empty releases the branch.
+        description: Only publish the files of this release to the Marketplace, Open VSX and npm, as 0.11.0. Empty releases the branch.
         type: string
         default: ''
 
@@ -51,6 +53,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           expected=$(node -p 'require("./package.json").version')
+          npm=$(node -p 'require("../rex/package.json").version')
+          if [ "$npm" != "$expected" ]; then
+            echo "::error::packages/rex is $npm, but packages/vscode-rex is $expected"
+            exit 1
+          fi
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             version="${GITHUB_REF_NAME#v}"
             if [ "$version" != "$expected" ]; then
@@ -60,14 +67,16 @@ jobs:
           else
             version="$expected"
             if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              echo "::error::v$version is already released; bump the version in packages/vscode-rex/package.json"
+              echo "::error::v$version is already released; bump the version in packages/vscode-rex and packages/rex"
               exit 1
             fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: bun install --frozen-lockfile
       - run: bun test
-      - name: Package the extension
+      - run: npm test
+        working-directory: packages/rex
+      - name: Package the extension and the npm package
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -75,7 +84,8 @@ jobs:
           bun run package
           mkdir release
           mv rex-vscode.vsix "release/rex-vscode-$VERSION.vsix"
-          (cd release && sha256sum "rex-vscode-$VERSION.vsix" > SHA256SUMS)
+          (cd ../rex && npm pack --pack-destination ../vscode-rex/release)
+          (cd release && sha256sum "rex-vscode-$VERSION.vsix" "creationix-rex-$VERSION.tgz" > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: release
@@ -102,9 +112,10 @@ jobs:
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
           # A pushed tag already exists; a manual run creates it at this commit.
           if [ "$GITHUB_REF_TYPE" = tag ]; then target="--verify-tag"; else target="--target $GITHUB_SHA"; fi
-          gh release create "v$VERSION" "release/rex-vscode-$VERSION.vsix" release/SHA256SUMS \
+          gh release create "v$VERSION" "release/rex-vscode-$VERSION.vsix" \
+            "release/creationix-rex-$VERSION.tgz" release/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Rex for VS Code $VERSION" \
+            --title "Rex $VERSION" \
             --generate-notes \
             $target $prerelease
 
@@ -146,3 +157,36 @@ jobs:
           (cd release && sha256sum --check --ignore-missing SHA256SUMS)
           # The credential lasts minutes and GitHub's token is exchanged once, so it's asked for here.
           npx --yes $PUBLISH --packagePath "release/rex-vscode-$VERSION.vsix" --skip-duplicate
+
+  # The same for npm, which needs npm 11.5.1 or later and adds provenance by itself.
+  npm:
+    name: npm
+    needs: [build, publish]
+    if: ${{ !cancelled() && (inputs.version || needs.publish.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # GitHub's token for this run, which npm exchanges
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          check-latest: true
+      - name: Publish the released package to npm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version || needs.build.outputs.version }}
+        run: |
+          case "$VERSION" in
+            *[!0-9A-Za-z.-]*|'') echo "::error::'$VERSION' is no version"; exit 1 ;;
+            # As for the stores. npm would also make a prerelease the latest version.
+            *-*) echo "$VERSION is a prerelease: not published"; exit 0 ;;
+          esac
+          if [ "$(npm view "@creationix/rex@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "$VERSION is already on npm"
+            exit 0
+          fi
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir release \
+            --pattern "creationix-rex-$VERSION.tgz" --pattern SHA256SUMS
+          (cd release && sha256sum --check --ignore-missing SHA256SUMS)
+          npm publish "./release/creationix-rex-$VERSION.tgz" --access public
