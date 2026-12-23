@@ -3,27 +3,12 @@ use rex_core::typecheck::DomainSchema;
 use rex_core::{lexer, parser};
 use rex_core::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 
+use super::position::offset_to_position;
+
 fn parse_root(source: &str) -> SyntaxNode {
     let tokens = lexer::lex(source);
     let (green, _errors) = parser::parse(source, &tokens);
     SyntaxNode::new_root(green)
-}
-
-fn offset_to_position(source: &str, offset: usize) -> Position {
-    let mut line = 0u32;
-    let mut col = 0u32;
-    for (i, ch) in source.char_indices() {
-        if i >= offset {
-            break;
-        }
-        if ch == '\n' {
-            line += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-    }
-    Position::new(line, col)
 }
 
 fn location_from_offsets(uri: &Uri, source: &str, start: usize, end: usize) -> Location {

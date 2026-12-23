@@ -3,6 +3,7 @@ mod definition;
 mod diagnostics;
 mod document;
 mod hover;
+mod position;
 
 use std::io;
 use std::path::PathBuf;
@@ -25,6 +26,7 @@ use lsp_types::{
 use rex_core::typecheck::{self, DomainSchema};
 
 use self::document::DocumentStore;
+use self::position::{offset_to_position, position_to_offset};
 
 /// Format a Rex Type as a human-readable string.
 fn format_type(ty: &typecheck::Type) -> String {
@@ -149,49 +151,56 @@ fn uri_to_path(uri: &Uri) -> Option<PathBuf> {
     }
 }
 
-/// Create a file:// URI from a path.
+/// Create a file:// URI from a path, percent-encoded.
 fn path_to_uri(path: &std::path::Path) -> Option<Uri> {
-    let s = format!("file://{}", path.display());
+    let mut s = String::from("file://");
+    for &b in path.to_str()?.as_bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            s.push(b as char);
+        } else {
+            s.push_str(&format!("%{b:02X}"));
+        }
+    }
     s.parse().ok()
 }
 
-/// Simple percent-decoding for file URIs.
+/// Decode a URI's percent-encoded UTF-8.
 fn percent_decode(s: &str) -> String {
-    let mut result = String::with_capacity(s.len());
-    let mut chars = s.bytes();
-    while let Some(b) = chars.next() {
-        if b == b'%' {
-            let h1 = chars.next().unwrap_or(0);
-            let h2 = chars.next().unwrap_or(0);
-            if let (Some(d1), Some(d2)) = (hex_digit(h1), hex_digit(h2)) {
-                result.push((d1 << 4 | d2) as char);
-            } else {
-                result.push('%');
-                result.push(h1 as char);
-                result.push(h2 as char);
-            }
-        } else {
-            result.push(b as char);
-        }
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| bytes.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        out.push(escaped.unwrap_or(bytes[i]));
+        i += if escaped.is_some() { 3 } else { 1 };
     }
-    result
+    String::from_utf8_lossy(&out).into_owned()
 }
 
-fn hex_digit(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
+/// A loaded `.rexd` domain.
+#[derive(Default)]
+struct Domain {
+    schema: DomainSchema,
+    source: Option<String>,
+    uri: Option<Uri>,
 }
 
 struct LspState {
     documents: DocumentStore,
-    schema: DomainSchema,
-    rexd_path: Option<PathBuf>,
-    rexd_source: Option<String>,
-    rexd_uri: Option<Uri>,
+    /// The domain given with `--domain` or `rex.domainFile`: every document uses it.
+    explicit: Option<PathBuf>,
+    /// The workspace's domain, for a document with none nearer to it.
+    fallback: Option<PathBuf>,
+    /// The loaded domains, by path. One that's open in the editor is read from its buffer.
+    domains: std::collections::HashMap<PathBuf, Domain>,
+    /// Each open document's domain: the nearest `.rexd` above it, or itself if it is one.
+    doc_domain: std::collections::HashMap<Uri, PathBuf>,
+    /// What a document without a domain is checked against.
+    no_domain: Domain,
     /// Cached span→type map per document URI (updated on each diagnostics pass).
     span_types: std::collections::HashMap<Uri, Vec<(std::ops::Range<usize>, typecheck::Type)>>,
     /// Inline function signatures per document URI.
@@ -200,46 +209,98 @@ struct LspState {
     inline_aliases: std::collections::HashMap<Uri, std::collections::HashMap<String, typecheck::Type>>,
 }
 
+fn is_rexd(uri: &Uri) -> bool {
+    uri.as_str().ends_with(".rexd")
+}
+
 impl LspState {
-    fn new(domain: Option<PathBuf>) -> Self {
-        let (schema, rexd_path, rexd_source, rexd_uri) = match domain {
-            Some(path) => load_rexd(&path),
-            None => (DomainSchema::default(), None, None, None),
-        };
+    fn new(explicit: Option<PathBuf>, fallback: Option<PathBuf>) -> Self {
         Self {
             documents: DocumentStore::new(),
-            schema,
-            rexd_path,
-            rexd_source,
-            rexd_uri,
+            explicit: explicit.map(|p| p.canonicalize().unwrap_or(p)),
+            fallback,
+            domains: std::collections::HashMap::new(),
+            doc_domain: std::collections::HashMap::new(),
+            no_domain: Domain::default(),
             span_types: std::collections::HashMap::new(),
             inline_functions: std::collections::HashMap::new(),
             inline_aliases: std::collections::HashMap::new(),
         }
     }
 
-    /// Try to discover and load a .rexd file from a document URI.
-    fn discover_rexd(&mut self, doc_uri: &Uri) {
-        if self.rexd_path.is_some() {
-            return;
-        }
-        if let Some(path) = uri_to_path(doc_uri) {
-            if let Some(rexd_path) = crate::find_rexd(&path) {
-                let (schema, path, source, uri) = load_rexd(&rexd_path);
-                self.schema = schema;
-                self.rexd_path = path;
-                self.rexd_source = source;
-                self.rexd_uri = uri;
+    /// The domain a document is checked against.
+    fn domain(&self, uri: &Uri) -> &Domain {
+        self.doc_domain
+            .get(uri)
+            .and_then(|path| self.domains.get(path))
+            .unwrap_or(&self.no_domain)
+    }
+
+    /// Finds a document's domain and loads it. A workspace can hold several projects, each
+    /// with a domain of its own, so every document looks for the nearest one above it.
+    fn assign_domain(&mut self, uri: &Uri) {
+        let path = if is_rexd(uri) {
+            uri_to_path(uri).map(|p| p.canonicalize().unwrap_or(p))
+        } else {
+            self.explicit
+                .clone()
+                .or_else(|| uri_to_path(uri).and_then(|p| crate::find_rexd(&p)))
+                .or_else(|| self.fallback.clone())
+        };
+        match path {
+            Some(path) => {
+                if !self.domains.contains_key(&path) {
+                    self.domains.insert(path.clone(), load_rexd(&path));
+                }
+                self.doc_domain.insert(uri.clone(), path);
+            }
+            None => {
+                self.doc_domain.remove(uri);
             }
         }
+    }
+
+    /// An open `.rexd` is its buffer, saved or not, for itself and for the documents that use it.
+    fn domain_edited(&mut self, uri: &Uri) {
+        let (Some(path), Some(source)) = (self.doc_domain.get(uri), self.documents.get(uri)) else {
+            return;
+        };
+        let domain = Domain {
+            schema: typecheck::parse_rexd(source),
+            source: Some(source.to_string()),
+            uri: Some(uri.clone()),
+        };
+        self.domains.insert(path.clone(), domain);
+    }
+
+    /// Reads a document's domain from disk again, unless it's open in the editor.
+    fn reload_domain(&mut self, uri: &Uri) {
+        let Some(path) = self.doc_domain.get(uri).cloned() else {
+            return;
+        };
+        let open = self.documents.uris().any(|u| is_rexd(u) && self.doc_domain.get(u) == Some(&path));
+        if !open {
+            self.domains.insert(path.clone(), load_rexd(&path));
+        }
+    }
+
+    /// The open documents checked against the same domain as `uri`, itself included.
+    fn sharing_domain(&self, uri: &Uri) -> Vec<Uri> {
+        let Some(path) = self.doc_domain.get(uri) else {
+            return vec![uri.clone()];
+        };
+        self.documents
+            .uris()
+            .filter(|u| self.doc_domain.get(*u) == Some(path))
+            .cloned()
+            .collect()
     }
 
     fn publish_diagnostics(&mut self, uri: &Uri, conn: &Connection) {
         let Some(source) = self.documents.get(uri) else {
             return;
         };
-        let is_rexd = uri.as_str().ends_with(".rexd");
-        let (diags, types, fns, aliases) = if is_rexd {
+        let (diags, types, fns, aliases) = if is_rexd(uri) {
             (
                 diagnostics::compute_rexd_diagnostics(source),
                 Vec::new(),
@@ -247,7 +308,7 @@ impl LspState {
                 std::collections::HashMap::new(),
             )
         } else {
-            diagnostics::compute_diagnostics_with_types(source, &self.schema)
+            diagnostics::compute_diagnostics_with_types(source, &self.domain(uri).schema)
         };
         self.span_types.insert(uri.clone(), types);
         self.inline_functions.insert(uri.clone(), fns);
@@ -260,28 +321,16 @@ impl LspState {
         let notif = Notification::new(PublishDiagnostics::METHOD.to_string(), params);
         let _ = conn.sender.send(Message::Notification(notif));
     }
-
-    fn reload_rexd(&mut self) {
-        if let Some(path) = &self.rexd_path.clone() {
-            let (schema, rexd_path, source, uri) = load_rexd(path);
-            self.schema = schema;
-            self.rexd_path = rexd_path;
-            self.rexd_source = source;
-            self.rexd_uri = uri;
-        }
-    }
 }
 
-fn load_rexd(
-    path: &std::path::Path,
-) -> (DomainSchema, Option<PathBuf>, Option<String>, Option<Uri>) {
+fn load_rexd(path: &std::path::Path) -> Domain {
     match std::fs::read_to_string(path) {
-        Ok(source) => {
-            let schema = typecheck::parse_rexd(&source);
-            let uri = path_to_uri(path);
-            (schema, Some(path.to_path_buf()), Some(source), uri)
-        }
-        Err(_) => (DomainSchema::default(), None, None, None),
+        Ok(source) => Domain {
+            schema: typecheck::parse_rexd(&source),
+            uri: path_to_uri(path),
+            source: Some(source),
+        },
+        Err(_) => Domain::default(),
     }
 }
 
@@ -332,38 +381,35 @@ pub fn run(domain: Option<PathBuf>) -> io::Result<()> {
         .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
     let init_params: InitializeParams = serde_json::from_value(init_params).unwrap();
 
-    // Check initializationOptions for domain path
-    let domain = domain.or_else(|| {
+    // `--domain`, or the client's `rex.domainFile`, is every document's domain.
+    let explicit = domain.or_else(|| {
         init_params
             .initialization_options
             .as_ref()
             .and_then(|opts| opts.get("domain"))
             .and_then(|v| v.as_str())
+            .filter(|path| !path.is_empty())
             .map(PathBuf::from)
     });
 
-    // If no explicit domain, try auto-discovery from workspace folders or rootUri
-    let domain = domain.or_else(|| {
-        // Try workspace folders first
-        if let Some(folders) = &init_params.workspace_folders {
-            for folder in folders {
-                if let Some(path) = uri_to_path(&folder.uri) {
-                    if let Some(rexd) = crate::find_rexd(&path) {
-                        return Some(rexd);
-                    }
-                }
-            }
-        }
-        // Fallback to rootUri
-        #[allow(deprecated)]
-        init_params
-            .root_uri
-            .as_ref()
-            .and_then(|uri| uri_to_path(uri))
-            .and_then(|path| crate::find_rexd(&path))
-    });
+    // Otherwise each document finds the nearest one above it. The workspace's is for a
+    // document that has no path to search from.
+    let fallback = init_params
+        .workspace_folders
+        .iter()
+        .flatten()
+        .filter_map(|folder| uri_to_path(&folder.uri))
+        .find_map(|path| crate::find_rexd(&path))
+        .or_else(|| {
+            #[allow(deprecated)]
+            init_params
+                .root_uri
+                .as_ref()
+                .and_then(uri_to_path)
+                .and_then(|path| crate::find_rexd(&path))
+        });
 
-    let mut state = LspState::new(domain);
+    let mut state = LspState::new(explicit, fallback);
 
     for msg in &conn.receiver {
         match msg {
@@ -427,8 +473,8 @@ fn handle_notification(state: &mut LspState, conn: &Connection, notif: Notificat
             serde_json::from_value(notif.params).unwrap();
         let uri = params.text_document.uri.clone();
         state.documents.open(uri.clone(), params.text_document.text);
-        state.discover_rexd(&uri);
-        state.publish_diagnostics(&uri, conn);
+        state.assign_domain(&uri);
+        publish_after_change(state, conn, &uri);
     } else if notif.method == DidChangeTextDocument::METHOD {
         let params: lsp_types::DidChangeTextDocumentParams =
             serde_json::from_value(notif.params).unwrap();
@@ -437,18 +483,40 @@ fn handle_notification(state: &mut LspState, conn: &Connection, notif: Notificat
         if let Some(change) = params.content_changes.into_iter().last() {
             state.documents.change(&uri, change.text);
         }
-        state.publish_diagnostics(&uri, conn);
+        publish_after_change(state, conn, &uri);
     } else if notif.method == DidSaveTextDocument::METHOD {
         let params: lsp_types::DidSaveTextDocumentParams =
             serde_json::from_value(notif.params).unwrap();
         let uri = params.text_document.uri;
-        // Reload .rexd in case it changed on disk
-        state.reload_rexd();
-        state.publish_diagnostics(&uri, conn);
+        // A nearer .rexd may have been made since, or this one changed on disk
+        state.assign_domain(&uri);
+        state.reload_domain(&uri);
+        publish_after_change(state, conn, &uri);
     } else if notif.method == DidCloseTextDocument::METHOD {
         let params: lsp_types::DidCloseTextDocumentParams =
             serde_json::from_value(notif.params).unwrap();
-        state.documents.close(&params.text_document.uri);
+        let uri = params.text_document.uri;
+        state.documents.close(&uri);
+        if is_rexd(&uri) {
+            // Back to what's on disk, for the documents that use it
+            state.reload_domain(&uri);
+            for other in state.sharing_domain(&uri) {
+                state.publish_diagnostics(&other, conn);
+            }
+        }
+        state.doc_domain.remove(&uri);
+    }
+}
+
+/// Checks a document again, and when it's a domain, every open document that uses it.
+fn publish_after_change(state: &mut LspState, conn: &Connection, uri: &Uri) {
+    if is_rexd(uri) {
+        state.domain_edited(uri);
+        for other in state.sharing_domain(uri) {
+            state.publish_diagnostics(&other, conn);
+        }
+    } else {
+        state.publish_diagnostics(uri, conn);
     }
 }
 
@@ -463,7 +531,7 @@ fn handle_completion(
     };
 
     let prefix = extract_word_before(source, pos);
-    completion::completions(&state.schema, &prefix)
+    completion::completions(&state.domain(uri).schema, &prefix)
 }
 
 fn handle_hover(state: &LspState, params: HoverParams) -> Option<lsp_types::Hover> {
@@ -488,19 +556,19 @@ fn handle_hover(state: &LspState, params: HoverParams) -> Option<lsp_types::Hove
     // so hovering on "json" doesn't show the info for "json.parse"
     let dot_word = extract_dotted_word_at(source, pos);
     if !dot_word.is_empty() && dot_word != word && dot_word.ends_with(&word) {
-        if let result @ Some(_) = hover::hover(&state.schema, &dot_word, is_type_context) {
+        if let result @ Some(_) = hover::hover(&state.domain(uri).schema, &dot_word, is_type_context) {
             return result;
         }
     }
 
     // Try domain schema lookup for the simple word
-    if let result @ Some(_) = hover::hover(&state.schema, &word, is_type_context) {
+    if let result @ Some(_) = hover::hover(&state.domain(uri).schema, &word, is_type_context) {
         return result;
     }
 
     // In .rexd files, check if the word is a parameter name in a function signature
     if is_rexd {
-        if let Some(hover) = hover_rexd_param(&state.schema, source, pos, &word) {
+        if let Some(hover) = hover_rexd_param(&state.domain(uri).schema, source, pos, &word) {
             return Some(hover);
         }
     }
@@ -565,7 +633,7 @@ fn handle_hover(state: &LspState, params: HoverParams) -> Option<lsp_types::Hove
         // inferred span fallback so local navigation segments still hover.
         if word_end < source.len() && source.as_bytes()[word_end] == b'.' {
             // Try domain namespace hover first
-            if let result @ Some(_) = hover::hover(&state.schema, &word, is_type_context) {
+            if let result @ Some(_) = hover::hover(&state.domain(uri).schema, &word, is_type_context) {
                 return result;
             }
         }
@@ -595,7 +663,7 @@ fn handle_hover(state: &LspState, params: HoverParams) -> Option<lsp_types::Hove
         let selected = exact.or(smallest);
         if let Some((selected_range, ty)) = selected {
             let label = &source[selected_range.clone()];
-            let mut aliases = state.schema.type_aliases.clone();
+            let mut aliases = state.domain(uri).schema.type_aliases.clone();
             if let Some(local_aliases) = state.inline_aliases.get(uri) {
                 aliases.extend(local_aliases.clone());
             }
@@ -644,10 +712,10 @@ fn handle_definition(
             return Some(GotoDefinitionResponse::Scalar(loc));
         }
         if let Some(loc) = definition::definition(
-            &state.schema,
+            &state.domain(uri).schema,
             &dot_word,
-            state.rexd_uri.as_ref(),
-            state.rexd_source.as_deref(),
+            state.domain(uri).uri.as_ref(),
+            state.domain(uri).source.as_deref(),
         ) {
             return Some(GotoDefinitionResponse::Scalar(loc));
         }
@@ -658,10 +726,10 @@ fn handle_definition(
     }
 
     let loc = definition::definition(
-        &state.schema,
+        &state.domain(uri).schema,
         &word,
-        state.rexd_uri.as_ref(),
-        state.rexd_source.as_deref(),
+        state.domain(uri).uri.as_ref(),
+        state.domain(uri).source.as_deref(),
     )?;
     Some(GotoDefinitionResponse::Scalar(loc))
 }
@@ -825,6 +893,8 @@ fn handle_semantic_tokens(
     let mut data = Vec::new();
     let mut prev_line = 0u32;
     let mut prev_start = 0u32;
+    // The last token's offset and position, to count on from
+    let mut at = (0, lsp_types::Position::new(0, 0));
 
     // Track whether we're between `for` and `in`/`of` to detect loop bindings
     let mut in_for_binding = false;
@@ -900,7 +970,8 @@ fn handle_semantic_tokens(
             }
         };
 
-        let (line, col) = offset_to_line_col_0(source, tok.span.start);
+        at = (tok.span.start, position::advance(at.1, source, at.0, tok.span.start));
+        let (line, col) = (at.1.line, at.1.character);
         let delta_line = line - prev_line;
         let delta_start = if delta_line == 0 { col - prev_start } else { col };
 
@@ -933,22 +1004,6 @@ fn is_in_braces(source: &str, offset: usize) -> bool {
         }
     }
     depth > 0
-}
-
-/// Convert byte offset to 0-indexed (line, col) pair.
-fn offset_to_line_col_0(source: &str, offset: usize) -> (u32, u32) {
-    let mut line = 0u32;
-    let mut col = 0u32;
-    for (i, ch) in source.char_indices() {
-        if i >= offset { break; }
-        if ch == '\n' {
-            line += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-    }
-    (line, col)
 }
 
 /// Check if a byte offset is inside a type expression node in the CST.
@@ -1098,60 +1153,23 @@ fn extract_dotted_word_at(source: &str, pos: lsp_types::Position) -> String {
     source[start..end].to_string()
 }
 
-fn offset_to_position(source: &str, offset: usize) -> lsp_types::Position {
-    let mut line = 0u32;
-    let mut col = 0u32;
-    for (i, ch) in source.char_indices() {
-        if i >= offset {
-            break;
-        }
-        if ch == '\n' {
-            line += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-    }
-    lsp_types::Position::new(line, col)
-}
-
-fn position_to_offset(source: &str, pos: lsp_types::Position) -> usize {
-    let mut line = 0u32;
-    let mut col = 0u32;
-    for (i, ch) in source.char_indices() {
-        if line == pos.line && col == pos.character {
-            return i;
-        }
-        if ch == '\n' {
-            if line == pos.line {
-                return i;
-            }
-            line += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-    }
-    source.len()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
     use lsp_types::{
-        GotoDefinitionParams, HoverContents, HoverParams, MarkupKind, Position,
+        GotoDefinitionParams, HoverContents, HoverParams, MarkupKind,
         RenameParams,
         TextDocumentIdentifier, TextDocumentPositionParams,
     };
     use rex_core::typecheck::Type;
 
     fn setup_state_with_doc(source: &str) -> (LspState, Uri) {
-        let mut state = LspState::new(None);
+        let mut state = LspState::new(None, None);
         let uri: Uri = "file:///test.rex".parse().expect("valid test uri");
         state.documents.open(uri.clone(), source.to_string());
         let (_diags, span_types, inline_fns, inline_aliases) =
-            diagnostics::compute_diagnostics_with_types(source, &state.schema);
+            diagnostics::compute_diagnostics_with_types(source, &state.domain(&uri).schema);
         state.span_types.insert(uri.clone(), span_types);
         state.inline_functions.insert(uri.clone(), inline_fns);
         state.inline_aliases.insert(uri.clone(), inline_aliases);
@@ -1228,23 +1246,6 @@ tim-color = db.tim.color"#;
         let text = hover_markdown(&state, &uri, source, offset);
 
         assert!(text.contains("db.tim.color: int"), "unexpected hover text: {text}");
-    }
-
-    fn offset_to_position(source: &str, offset: usize) -> Position {
-        let mut line = 0u32;
-        let mut col = 0u32;
-        for (i, ch) in source.char_indices() {
-            if i >= offset {
-                break;
-            }
-            if ch == '\n' {
-                line += 1;
-                col = 0;
-            } else {
-                col += 1;
-            }
-        }
-        Position::new(line, col)
     }
 
     fn hover_markdown(state: &LspState, uri: &Uri, source: &str, offset: usize) -> String {
@@ -1579,4 +1580,85 @@ end"#;
                 assert!(!text.contains("a: int | none"), "unexpected hover text: {text}");
                 assert!(!text.contains("a: some | none"), "unexpected hover text: {text}");
         }
+
+    #[test]
+    fn file_uris_round_trip() {
+        let path = PathBuf::from("/tmp/a b/é😀/[slug].rexd");
+        let uri = path_to_uri(&path).expect("a valid uri");
+        assert_eq!(uri_to_path(&uri), Some(path));
+    }
+
+    /// A temporary folder, removed when it's dropped.
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("rex-lsp-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Dir(dir.canonicalize().unwrap())
+        }
+        fn write(&self, path: &str, text: &str) -> Uri {
+            let path = self.0.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            path_to_uri(&path).unwrap()
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn open(state: &mut LspState, conn: &Connection, uri: &Uri, text: &str) {
+        let params = serde_json::json!({ "textDocument": {
+            "uri": uri.as_str(), "languageId": "rex", "version": 1, "text": text } });
+        handle_notification(state, conn, Notification::new(DidOpenTextDocument::METHOD.into(), params));
+    }
+
+    /// The number of diagnostics last published for each document, by file name.
+    fn published(client: &Connection) -> HashMap<String, usize> {
+        let mut counts = HashMap::new();
+        while let Ok(Message::Notification(n)) = client.receiver.try_recv() {
+            let p: PublishDiagnosticsParams = serde_json::from_value(n.params).unwrap();
+            let name = p.uri.as_str().rsplit('/').next().unwrap().to_string();
+            counts.insert(name, p.diagnostics.len());
+        }
+        counts
+    }
+
+    #[test]
+    fn each_document_uses_the_nearest_domain() {
+        let dir = Dir::new("nearest");
+        dir.write("one/one.rexd", "extern alpha: str\n");
+        dir.write("two/two.rexd", "extern beta: str\n");
+        let a = dir.write("one/routes/a.rex", "alpha\n");
+        let b = dir.write("two/routes/b.rex", "beta\n");
+        let (server, client) = Connection::memory();
+        let mut state = LspState::new(None, None);
+        open(&mut state, &server, &a, "alpha\n");
+        open(&mut state, &server, &b, "beta\n");
+        let counts = published(&client);
+        assert_eq!((counts["a.rex"], counts["b.rex"]), (0, 0));
+    }
+
+    #[test]
+    fn editing_a_domain_checks_the_documents_that_use_it() {
+        let dir = Dir::new("edit");
+        let domain = dir.write("api.rexd", "extern alpha: str\n");
+        let a = dir.write("a.rex", "beta\n");
+        let (server, client) = Connection::memory();
+        let mut state = LspState::new(None, None);
+        open(&mut state, &server, &a, "beta\n");
+        assert_eq!(published(&client)["a.rex"], 1);
+
+        // In the buffer, not saved
+        open(&mut state, &server, &domain, "extern beta: str\n");
+        assert_eq!(published(&client)["a.rex"], 0);
+
+        // Closed without saving: back to what's on disk
+        let params = serde_json::json!({ "textDocument": { "uri": domain.as_str() } });
+        handle_notification(&mut state, &server, Notification::new(DidCloseTextDocument::METHOD.into(), params));
+        assert_eq!(published(&client)["a.rex"], 1);
+    }
 }

@@ -8,7 +8,7 @@ use super::format_type;
 pub fn hover(schema: &DomainSchema, word: &str, is_type_context: bool) -> Option<Hover> {
     // Check globals
     if let Some(entry) = schema.globals.get(word) {
-        let mut text = format!("```\nextern {word}: {}\n```", format_type(&entry.ty));
+        let mut text = format!("```rex\nextern {word}: {}\n```", format_type(&entry.ty));
         if let Some(doc) = &entry.doc {
             text.push_str("\n\n---\n\n");
             text.push_str(doc);
@@ -30,7 +30,7 @@ pub fn hover(schema: &DomainSchema, word: &str, is_type_context: bool) -> Option
             .map(|(n, t)| format!("{n}: {}", format_type(t)))
             .collect();
         let mut text = format!(
-            "```\nextern {word}({}) -> {}\n```",
+            "```rex\nextern {word}({}) -> {}\n```",
             args_str.join(", "),
             format_type(&sig.returns)
         );
@@ -49,7 +49,7 @@ pub fn hover(schema: &DomainSchema, word: &str, is_type_context: bool) -> Option
 
     // Check type aliases
     if let Some(ty) = schema.type_aliases.get(word) {
-        let text = format!("```\ntype {word} = {}\n```", format_type(ty));
+        let text = format!("```rex\ntype {word} = {}\n```", format_type(ty));
         return Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -73,7 +73,7 @@ pub fn hover(schema: &DomainSchema, word: &str, is_type_context: bool) -> Option
         _ => None,
     }};
     if let Some(desc) = builtin_desc {
-        let text = format!("```\ntype {word}\n```\n\n---\n\n{desc}");
+        let text = format!("```rex\ntype {word}\n```\n\n---\n\n{desc}");
         return Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -104,7 +104,7 @@ pub fn hover(schema: &DomainSchema, word: &str, is_type_context: bool) -> Option
     if !members.is_empty() {
         members.sort();
         let body = members.join("\n");
-        let text = format!("```\n{body}\n```");
+        let text = format!("```rex\n{body}\n```");
         return Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,

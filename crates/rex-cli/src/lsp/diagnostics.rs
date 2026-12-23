@@ -1,5 +1,7 @@
-use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
+use lsp_types::{Diagnostic, DiagnosticSeverity, Range};
 use rex_core::typecheck::{self, DiagnosticKind, DomainSchema};
+
+use super::position::offset_to_position;
 
 /// Diagnostics for a `.rexd` domain: parse errors and unknown type names.
 pub fn compute_rexd_diagnostics(source: &str) -> Vec<Diagnostic> {
@@ -55,21 +57,4 @@ fn span_to_range(source: &str, start: usize, end: usize) -> Range {
         start: offset_to_position(source, start),
         end: offset_to_position(source, end),
     }
-}
-
-fn offset_to_position(source: &str, offset: usize) -> Position {
-    let mut line = 0u32;
-    let mut col = 0u32;
-    for (i, ch) in source.char_indices() {
-        if i >= offset {
-            break;
-        }
-        if ch == '\n' {
-            line += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-    }
-    Position::new(line, col)
 }

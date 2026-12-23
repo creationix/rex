@@ -29,4 +29,8 @@ impl DocumentStore {
     pub fn get(&self, uri: &Uri) -> Option<&str> {
         self.docs.get(uri).map(String::as_str)
     }
+
+    pub fn uris(&self) -> impl Iterator<Item = &Uri> {
+        self.docs.keys()
+    }
 }
