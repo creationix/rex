@@ -1,6 +1,6 @@
 {
 	"name": "@creationix/rex",
-	"version": "0.11.0",
+	"version": "0.11.1",
 	"description": "The Rex compiler, type checker and interpreter, as WebAssembly for Node, Bun and browsers",
 	"keywords": ["rex", "compiler", "typechecker", "interpreter", "bytecode", "wasm"],
 	"type": "module",
