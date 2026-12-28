@@ -2,6 +2,8 @@
 
 RX is a compact binary-safe data format encoded as printable UTF-8. Same data model as JSON — numbers, strings, arrays, objects, booleans, null — with built-in deduplication, schema sharing, and optional indexing.
 
+> **Two formats are called RX.** This one is written by Rex, and read left to right. The one written by [`@creationix/rx`](https://github.com/creationix/rx/blob/main/docs/rx-format.md), and shown at [rx.run](https://rx.run/), is read right to left: `"hello"` is `5,hello` here and `hello,5` there. Neither can read the other's files.
+
 Embeds directly in JSON strings (only `"` and `\` need escaping). RX is a strict subset of [REXC](rexc-bytecode.md).
 
 ---
